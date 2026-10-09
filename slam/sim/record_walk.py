@@ -36,8 +36,6 @@ BASELINE_M = 0.050
 WIDTH, HEIGHT = 848, 480
 FX = FY = 426.0
 CX, CY = WIDTH / 2.0, HEIGHT / 2.0
-UPPER_JOINTS = ("neck_pitch_joint", ".*_shoulder_pitch_joint", ".*_shoulder_roll_joint",
-                ".*_shoulder_yaw_joint", ".*_elbow_joint")
 
 parser = argparse.ArgumentParser(description="Record a simulated walking stereo-inertial dataset for visual SLAM.")
 parser.add_argument("--out", type=str, required=True)
@@ -50,8 +48,6 @@ parser.add_argument("--scenario", type=str, default=DEFAULT_SCENARIO, metavar="T
 parser.add_argument("--tail_s", type=float, default=3.0)
 parser.add_argument("--warmup_steps", type=int, default=50, help="Policy steps at the first command before recording")
 parser.add_argument("--image_every", type=int, default=1, help="Save images every N policy steps (policy rate 50 Hz)")
-parser.add_argument("--upper_kp", type=float, default=100.0)
-parser.add_argument("--upper_kd", type=float, default=5.0)
 parser.add_argument("--no_slew_limit", action="store_true", help="Do not apply the deploy slew limiter")
 parser.add_argument("--seed", type=int, default=0)
 AppLauncher.add_app_launcher_args(parser)
@@ -69,7 +65,6 @@ from rsl_rl.runners import OnPolicyRunner
 
 import isaaclab.sim as sim_utils
 import robonex_walking.tasks  # noqa: F401
-from isaaclab.actuators import ImplicitActuatorCfg
 from isaaclab.assets import AssetBaseCfg
 from isaaclab.sensors import CameraCfg, ImuCfg
 from isaaclab_rl.rsl_rl import RslRlVecEnvWrapper
@@ -140,13 +135,6 @@ def build_env_cfg():
     robot.spawn.usd_path = str(robot_usd("max"))
     robot.init_state.pos = (args_cli.spawn[0], args_cli.spawn[1], robot.init_state.pos[2])
     robot.init_state.rot = yaw_quat(args_cli.spawn[2])
-    robot.init_state.joint_pos = {**robot.init_state.joint_pos, **{name: 0.0 for name in UPPER_JOINTS}}
-    robot.actuators["upper"] = ImplicitActuatorCfg(
-        joint_names_expr=list(UPPER_JOINTS),
-        stiffness=args_cli.upper_kp,
-        damping=args_cli.upper_kd,
-        effort_limit_sim=100.0,
-    )
 
     scene_usd = SCENES[args_cli.scene]
     if scene_usd is not None:
@@ -291,7 +279,7 @@ def main():
         "model": str(robot_usd("max")),
         "checkpoint": str(pathlib.Path(args_cli.checkpoint).resolve()),
         "policy_label": "W96E" if pathlib.Path(args_cli.checkpoint).resolve() == W96E_CHECKPOINT else None,
-        "upper_joints": {"names": list(UPPER_JOINTS), "target": 0.0, "kp": args_cli.upper_kp, "kd": args_cli.upper_kd},
+        "upper_joints": "arms and neck are fixed joints at 0 in the ver2 max closed-loop USD (not articulation DOFs)",
         "scene": args_cli.scene,
         "scene_usd": SCENES[args_cli.scene],
         "spawn": list(args_cli.spawn),
@@ -328,5 +316,13 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
-    simulation_app.close()
+    code = 0
+    try:
+        main()
+    except Exception:
+        import traceback
+        traceback.print_exc()
+        code = 1
+    sys.stdout.flush()
+    sys.stderr.flush()
+    os._exit(code)

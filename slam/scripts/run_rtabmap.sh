@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Run RTAB-Map on a sim dataset's bag and evaluate it against the ground truth.
-#   scripts/run_rtabmap.sh <dataset_dir> <rgbd|stereo> <true|false (imu)> [tag] [extra rtabmap args...]
+#   [RATE=0.2] scripts/run_rtabmap.sh <dataset_dir> <rgbd|stereo> <true|false (imu)> [tag] [extra rtabmap args...]
+# RATE slows the bag so odometry processes every frame (it drops frames at 1.0 on this laptop).
 set -euo pipefail
 
 DATASET=$(realpath "$1")
@@ -25,22 +26,25 @@ export ROS_LOCALHOST_ONLY=1
 
 [ -d "$DATASET/bag" ] || python3 "$REPO/sim/to_rosbag.py" "$DATASET"
 
-ros2 launch "$REPO/ros/slam_bag.launch.py" mode:="$MODE" imu:="$IMU" database:="$OUT/rtabmap.db" \
-    args:="$EXTRA" > "$OUT/launch.log" 2>&1 &
+LAUNCH_ARGS=(mode:="$MODE" imu:="$IMU" database:="$OUT/rtabmap.db")
+[ -n "$EXTRA" ] && LAUNCH_ARGS+=(args:="$EXTRA")
+setsid ros2 launch "$REPO/ros/slam_bag.launch.py" "${LAUNCH_ARGS[@]}" > "$OUT/launch.log" 2>&1 &
 LAUNCH_PID=$!
 echo "$LAUNCH_PID" > "$OUT/launch.pid"
 sleep 5
-ros2 bag play "$DATASET/bag" --clock > "$OUT/play.log" 2>&1
+ros2 bag play "$DATASET/bag" --clock --qos-profile-overrides-path "$REPO/ros/bag_qos.yaml" --rate "${RATE:-1.0}" > "$OUT/play.log" 2>&1
 sleep 5
-kill -INT "$LAUNCH_PID"
+kill -TERM -- "-$LAUNCH_PID"
 wait "$LAUNCH_PID" || true
+sleep 3
+kill -KILL -- "-$LAUNCH_PID" 2>/dev/null || true
 rm -f "$OUT/launch.pid"
 
 rtabmap-export --poses --poses_format 10 --output_dir "$OUT" --output slam "$OUT/rtabmap.db" > "$OUT/export.log" 2>&1
 rtabmap-export --poses --poses_format 10 --opt 3 --output_dir "$OUT" --output odom "$OUT/rtabmap.db" >> "$OUT/export.log" 2>&1
 ls "$OUT"
 for kind in slam odom; do
-    est=$(ls "$OUT"/${kind}*poses*.txt 2>/dev/null | head -1 || true)
+    est=$(compgen -G "$OUT/${kind}*poses*.txt" | head -1 || true)
     if [ -n "$est" ]; then
         echo "== $kind ($est)"
         python3 "$REPO/scripts/eval_traj.py" "$DATASET/groundtruth_cam_tum.txt" "$est" --out "$OUT/eval_$kind"
