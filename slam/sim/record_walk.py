@@ -222,7 +222,7 @@ def main():
     n_steps = round(end_s / step_dt)
     start_steps = clock["physics_steps"]
     clock["recording"] = True
-    frame_rows, gt_cam, gt_base, cmd_rows = [], [], [], []
+    frame_rows, gt_cam, gt_cam_right, gt_base, cmd_rows = [], [], [], [], []
     fell_at = None
     wall_start = time.time()
     with torch.inference_mode():
@@ -239,6 +239,9 @@ def main():
             pos = cam_left.data.pos_w[0].tolist()
             quat = cam_left.data.quat_w_world[0].tolist()
             gt_cam.append((t_ns, *pos, quat[1], quat[2], quat[3], quat[0]))
+            rpos = cam_right.data.pos_w[0].tolist()
+            rquat = cam_right.data.quat_w_world[0].tolist()
+            gt_cam_right.append((t_ns, *rpos, rquat[1], rquat[2], rquat[3], rquat[0]))
             bpos = robot.data.root_pos_w[0].tolist()
             bquat = robot.data.root_quat_w[0].tolist()
             gt_base.append((t_ns, *bpos, bquat[1], bquat[2], bquat[3], bquat[0]))
@@ -267,6 +270,7 @@ def main():
                 handle.write(f"{t_ns / 1e9:.9f} " + " ".join(f"{v:.9f}" for v in vals) + "\n")
 
     write_tum(out / "groundtruth_cam_tum.txt", gt_cam)
+    write_tum(out / "groundtruth_cam_right_tum.txt", gt_cam_right)
     write_tum(out / "groundtruth_base_tum.txt", gt_base)
     np.savetxt(out / "imu.csv", np.array(imu_rows), delimiter=",", fmt=["%d"] + ["%.9f"] * 6,
                header="t_ns,gyro_x,gyro_y,gyro_z,acc_x,acc_y,acc_z", comments="")
