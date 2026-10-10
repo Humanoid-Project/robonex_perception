@@ -2,7 +2,8 @@
 # Closed-loop SLAM navigation: RTAB-Map (stereo + IMU) + ros/sim_bridge.py + a client.
 #   scripts/run_nav.sh <out_dir> "<goals x,y;x,y>" isaac [extra nav_walk.py args...]
 #   scripts/run_nav.sh <out_dir> "<goals>" replay <dataset_dir>      (bridge test without Isaac; commands are ignored)
-# VIZ=true opens rtabmap_viz. BRIDGE_ARGS passes controller options to the bridge.
+# VIZ=true opens rtabmap_viz. RECORD=true records the live stream to <out>/live_bag. BRIDGE_ARGS passes controller
+# options to the bridge.
 set -euo pipefail
 
 OUT=$(realpath -m "$1")
@@ -28,11 +29,19 @@ setsid ros2 launch "$REPO/ros/slam_bag.launch.py" mode:=stereo imu:=true stereo_
 LAUNCH_PID=$!
 python3 "$REPO/ros/sim_bridge.py" --out "$OUT" --goals "$GOALS" --port "$PORT" ${BRIDGE_ARGS:-} > "$OUT/bridge.log" 2>&1 &
 BRIDGE_PID=$!
-echo "$LAUNCH_PID $BRIDGE_PID" > "$OUT/pids"
+RECORD_PID=
+if [ "${RECORD:-false}" = true ]; then
+    setsid ros2 bag record -o "$OUT/live_bag" /clock /camera/imu /imu/data /camera/rect/left/image_rect \
+        /camera/rect/left/camera_info /camera/rect/right/image_rect /camera/rect/right/camera_info /groundtruth/pose \
+        /odom /tf /tf_static > "$OUT/record.log" 2>&1 &
+    RECORD_PID=$!
+fi
+echo "$LAUNCH_PID $BRIDGE_PID $RECORD_PID" > "$OUT/pids"
 sleep 5
 
 cleanup() {
     kill -TERM "$BRIDGE_PID" 2>/dev/null || true
+    [ -n "$RECORD_PID" ] && kill -INT -- "-$RECORD_PID" 2>/dev/null || true
     kill -TERM -- "-$LAUNCH_PID" 2>/dev/null || true
     sleep 3
     kill -KILL -- "-$LAUNCH_PID" 2>/dev/null || true
@@ -52,4 +61,10 @@ wait "$BRIDGE_PID" || true
 if [ -s "$OUT/slam_cam_tum.txt" ]; then
     python3 "$REPO/scripts/eval_traj.py" "$OUT/groundtruth_cam_tum.txt" "$OUT/slam_cam_tum.txt" --out "$OUT/eval" || true
 fi
+if [ -d "$OUT/video_frames" ]; then
+    python3 "$REPO/scripts/make_nav_video.py" "$OUT" && \
+        ffmpeg -loglevel error -y -i "$OUT/nav_video.mp4" -c:v libx264 -pix_fmt yuv420p -crf 23 "$OUT/nav_video_h264.mp4" && \
+        mv "$OUT/nav_video_h264.mp4" "$OUT/nav_video.mp4" || true
+fi
+[ -s "$OUT/slam_cam_tum.txt" ] && python3 "$REPO/scripts/plot_nav.py" "$OUT" || true
 tail -3 "$OUT/bridge.log"
