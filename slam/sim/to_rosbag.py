@@ -96,8 +96,11 @@ def stereo_rectification(root, cam):
     path = root / "groundtruth_cam_right_tum.txt"
     if not path.is_file():
         return None
-    left = np.loadtxt(root / "groundtruth_cam_tum.txt", ndmin=2)
-    right = np.loadtxt(path, ndmin=2)
+    return rectification_from_poses(np.loadtxt(root / "groundtruth_cam_tum.txt", ndmin=2), np.loadtxt(path, ndmin=2), cam)
+
+
+def rectification_from_poses(left, right, cam):
+    """Rows are TUM poses (t x y z qx qy qz qw) of the left and right camera_link at the same instants."""
     rel_r, rel_t = [], []
     for a, b in zip(left, right):
         ra, rb = quat_to_rot(*a[4:8]), quat_to_rot(*b[4:8])

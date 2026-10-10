@@ -1,0 +1,55 @@
+#!/usr/bin/env bash
+# Closed-loop SLAM navigation: RTAB-Map (stereo + IMU) + ros/sim_bridge.py + a client.
+#   scripts/run_nav.sh <out_dir> "<goals x,y;x,y>" isaac [extra nav_walk.py args...]
+#   scripts/run_nav.sh <out_dir> "<goals>" replay <dataset_dir>      (bridge test without Isaac; commands are ignored)
+# VIZ=true opens rtabmap_viz. BRIDGE_ARGS passes controller options to the bridge.
+set -euo pipefail
+
+OUT=$(realpath -m "$1")
+GOALS=$2
+CLIENT=$3
+shift 3
+REPO=$(dirname "$(dirname "$(realpath "$0")")")
+PORT=${PORT:-47800}
+
+if [ -e "$OUT" ]; then
+    echo "$OUT exists" >&2
+    exit 1
+fi
+mkdir -p "$OUT"
+set +u
+source /opt/ros/humble/setup.bash
+set -u
+export ROS_DOMAIN_ID=${ROS_DOMAIN_ID:-77}
+export ROS_LOCALHOST_ONLY=1
+
+setsid ros2 launch "$REPO/ros/slam_bag.launch.py" mode:=stereo imu:=true stereo_ns:=/camera/rect \
+    database:="$OUT/rtabmap.db" viz:="${VIZ:-false}" > "$OUT/launch.log" 2>&1 &
+LAUNCH_PID=$!
+python3 "$REPO/ros/sim_bridge.py" --out "$OUT" --goals "$GOALS" --port "$PORT" ${BRIDGE_ARGS:-} > "$OUT/bridge.log" 2>&1 &
+BRIDGE_PID=$!
+echo "$LAUNCH_PID $BRIDGE_PID" > "$OUT/pids"
+sleep 5
+
+cleanup() {
+    kill -TERM "$BRIDGE_PID" 2>/dev/null || true
+    kill -TERM -- "-$LAUNCH_PID" 2>/dev/null || true
+    sleep 3
+    kill -KILL -- "-$LAUNCH_PID" 2>/dev/null || true
+    rm -f "$OUT/pids"
+}
+trap cleanup EXIT
+
+if [ "$CLIENT" = isaac ]; then
+    systemd-inhibit --what=idle:sleep --mode=block --why="slam nav sim" timeout 3600 \
+        ~/miniconda3/envs/isaacsim/bin/python "$REPO/sim/nav_walk.py" --headless --out "$OUT" --port "$PORT" "$@" \
+        > "$OUT/isaac.log" 2>&1 || true
+else
+    python3 "$REPO/scripts/replay_client.py" "$1" --port "$PORT" > "$OUT/replay.log" 2>&1 || true
+fi
+wait "$BRIDGE_PID" || true
+
+if [ -s "$OUT/slam_cam_tum.txt" ]; then
+    python3 "$REPO/scripts/eval_traj.py" "$OUT/groundtruth_cam_tum.txt" "$OUT/slam_cam_tum.txt" --out "$OUT/eval" || true
+fi
+tail -3 "$OUT/bridge.log"
