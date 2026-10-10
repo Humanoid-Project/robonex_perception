@@ -40,7 +40,7 @@ echo "$LAUNCH_PID $BRIDGE_PID $RECORD_PID" > "$OUT/pids"
 sleep 5
 
 cleanup() {
-    kill -TERM "$BRIDGE_PID" 2>/dev/null || true
+    kill -KILL "$BRIDGE_PID" 2>/dev/null || true
     [ -n "$RECORD_PID" ] && kill -INT -- "-$RECORD_PID" 2>/dev/null || true
     kill -TERM -- "-$LAUNCH_PID" 2>/dev/null || true
     sleep 3
@@ -56,7 +56,9 @@ if [ "$CLIENT" = isaac ]; then
 else
     python3 "$REPO/scripts/replay_client.py" "$1" --port "$PORT" > "$OUT/replay.log" 2>&1 || true
 fi
-wait "$BRIDGE_PID" || true
+# rclpy swallows SIGTERM; give the bridge 60 s to write nav_meta.json after the client ends, then kill it
+for _ in $(seq 60); do kill -0 "$BRIDGE_PID" 2>/dev/null || break; sleep 1; done
+kill -KILL "$BRIDGE_PID" 2>/dev/null || true
 
 if [ -s "$OUT/slam_cam_tum.txt" ]; then
     python3 "$REPO/scripts/eval_traj.py" "$OUT/groundtruth_cam_tum.txt" "$OUT/slam_cam_tum.txt" --out "$OUT/eval" || true

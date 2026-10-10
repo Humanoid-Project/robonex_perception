@@ -128,6 +128,9 @@ class Bridge(Node):
             msg.angular_velocity.x, msg.angular_velocity.y, msg.angular_velocity.z = (float(v) for v in row[1:4])
             msg.linear_acceleration.x, msg.linear_acceleration.y, msg.linear_acceleration.z = (float(v) for v in row[4:7])
             self.pub_imu.publish(msg)
+            # imu_filter_madgwick's subscription queue is small; a burst of a frame's 8-16 samples overflowed it
+            # (2026-10-10: 18205 sent, 15688 filtered), so pace them
+            time.sleep(self.args.imu_pace_s)
         self.publish_clock(t_ns)
         for side, image, (mx, my), p in (("left", arrays["left"], self.rect["maps"][0], self.rect["p1"]),
                                          ("right", arrays["right"], self.rect["maps"][1], self.rect["p2"])):
@@ -185,6 +188,7 @@ def main():
     ap.add_argument("--tolerance_m", type=float, default=0.25)
     ap.add_argument("--odom_timeout_s", type=float, default=10.0)
     ap.add_argument("--max_lost_frames", type=int, default=25)
+    ap.add_argument("--imu_pace_s", type=float, default=0.001, help="Pause after each published IMU sample")
     ap.add_argument("--settle_s", type=float, default=3.0,
                     help="Stand still this long after the first frame so the IMU filter and odometry settle")
     args = ap.parse_args()
@@ -196,6 +200,7 @@ def main():
     rclpy.init()
     node = Bridge(args)
     server = socket.create_server(("127.0.0.1", args.port))
+    server.settimeout(900.0)
     print(f"[bridge] waiting for nav_walk on port {args.port}", flush=True)
     conn, _ = server.accept()
     conn.settimeout(600.0)
