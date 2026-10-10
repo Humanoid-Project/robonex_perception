@@ -32,6 +32,9 @@ DEFAULT_SCENARIO = "0:0,0,0;3:0.2,0,0;13:0.15,0,0.25;23:0.2,0,0;33:0.1,0,-0.25;4
 # (0.0489, -0.0208, 0.1373). The imagers are placed symmetrically about that centre with the D435 50 mm
 # baseline; the real module's left imager is not exactly at the centre + 25 mm.
 CAMERA_CENTER_HEAD = (0.0489, -0.0208, 0.1373)
+# neck_pitch_joint origin in base_link (ver2 robonex_max.urdf); the neck is a fixed joint at 0 in the max USD.
+NECK_IN_BASE = (0.009861, 0.020159, 0.285242)
+CAMERA_CENTER_BASE = tuple(round(c + n, 6) for c, n in zip(CAMERA_CENTER_HEAD, NECK_IN_BASE))
 BASELINE_M = 0.050
 WIDTH, HEIGHT = 848, 480
 FX = FY = 426.0
@@ -50,6 +53,8 @@ parser.add_argument("--warmup_steps", type=int, default=50, help="Policy steps a
 parser.add_argument("--image_every", type=int, default=1, help="Save images every N policy steps (policy rate 50 Hz)")
 parser.add_argument("--no_slew_limit", action="store_true", help="Do not apply the deploy slew limiter")
 parser.add_argument("--seed", type=int, default=0)
+parser.add_argument("--camera_parent", choices=("base_link", "head_link"), default="base_link",
+                    help="Prim the cameras and the camera IMU hang from; head_link distorts the stereo pair (2026-10-10)")
 AppLauncher.add_app_launcher_args(parser)
 args_cli = parser.parse_args()
 args_cli.enable_cameras = True
@@ -96,10 +101,15 @@ def yaw_quat(deg):
     return (math.cos(half), 0.0, 0.0, math.sin(half))
 
 
+def camera_center():
+    return CAMERA_CENTER_BASE if args_cli.camera_parent == "base_link" else CAMERA_CENTER_HEAD
+
+
 def camera_cfg(name, y_offset, data_types):
     intrinsics = [FX, 0.0, CX, 0.0, FY, CY, 0.0, 0.0, 1.0]
+    center = camera_center()
     return CameraCfg(
-        prim_path=f"{{ENV_REGEX_NS}}/Robot/head_link/{name}",
+        prim_path=f"{{ENV_REGEX_NS}}/Robot/{args_cli.camera_parent}/{name}",
         update_period=0.0,
         height=HEIGHT,
         width=WIDTH,
@@ -109,7 +119,7 @@ def camera_cfg(name, y_offset, data_types):
             intrinsic_matrix=intrinsics, width=WIDTH, height=HEIGHT, clipping_range=(0.05, 30.0)
         ),
         offset=CameraCfg.OffsetCfg(
-            pos=(CAMERA_CENTER_HEAD[0], CAMERA_CENTER_HEAD[1] + y_offset, CAMERA_CENTER_HEAD[2]),
+            pos=(center[0], center[1] + y_offset, center[2]),
             rot=(1.0, 0.0, 0.0, 0.0),
             convention="world",
         ),
@@ -150,8 +160,8 @@ def build_env_cfg():
     env_cfg.scene.cam_left = camera_cfg("cam_left", BASELINE_M / 2.0, ["rgb", "distance_to_image_plane"])
     env_cfg.scene.cam_right = camera_cfg("cam_right", -BASELINE_M / 2.0, ["rgb"])
     env_cfg.scene.cam_imu = ImuCfg(
-        prim_path="{ENV_REGEX_NS}/Robot/head_link",
-        offset=ImuCfg.OffsetCfg(pos=CAMERA_CENTER_HEAD, rot=(1.0, 0.0, 0.0, 0.0)),
+        prim_path=f"{{ENV_REGEX_NS}}/Robot/{args_cli.camera_parent}",
+        offset=ImuCfg.OffsetCfg(pos=camera_center(), rot=(1.0, 0.0, 0.0, 0.0)),
         update_period=0.0,
     )
 
@@ -299,8 +309,8 @@ def main():
         "camera": {
             "width": WIDTH, "height": HEIGHT, "fx": FX, "fy": FY, "cx": CX, "cy": CY,
             "baseline_m": BASELINE_M,
-            "parent": "head_link",
-            "center_in_head_link": list(CAMERA_CENTER_HEAD),
+            "parent": args_cli.camera_parent,
+            "center_in_parent": list(camera_center()),
             "left_in_center": [0.0, BASELINE_M / 2.0, 0.0],
             "right_in_center": [0.0, -BASELINE_M / 2.0, 0.0],
             "frame_convention": "camera_link = cam_left (infra1) body frame: x forward, y left, z up; optical frames follow the ROS convention",

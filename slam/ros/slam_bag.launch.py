@@ -16,6 +16,7 @@ def nodes(context):
     database = LaunchConfiguration("database").perform(context)
     extra = LaunchConfiguration("args").perform(context)
     viz = LaunchConfiguration("viz").perform(context).lower() == "true"
+    stereo_ns = LaunchConfiguration("stereo_ns").perform(context)
     if mode not in ("rgbd", "stereo"):
         raise ValueError("mode must be rgbd or stereo")
 
@@ -39,10 +40,10 @@ def nodes(context):
         params["subscribe_stereo"] = True
         params["subscribe_depth"] = False
         remap = [
-            ("left/image_rect", "/camera/infra1/image_rect_raw"),
-            ("left/camera_info", "/camera/infra1/camera_info"),
-            ("right/image_rect", "/camera/infra2/image_rect_raw"),
-            ("right/camera_info", "/camera/infra2/camera_info"),
+            ("left/image_rect", f"{stereo_ns}/left/image_rect" if stereo_ns else "/camera/infra1/image_rect_raw"),
+            ("left/camera_info", f"{stereo_ns}/left/camera_info" if stereo_ns else "/camera/infra1/camera_info"),
+            ("right/image_rect", f"{stereo_ns}/right/image_rect" if stereo_ns else "/camera/infra2/image_rect_raw"),
+            ("right/camera_info", f"{stereo_ns}/right/camera_info" if stereo_ns else "/camera/infra2/camera_info"),
         ]
         odom_exe = "stereo_odometry"
     if use_imu:
@@ -72,5 +73,7 @@ def generate_launch_description():
         DeclareLaunchArgument("database", default_value="/tmp/rtabmap.db"),
         DeclareLaunchArgument("args", default_value="", description="Extra RTAB-Map parameters, e.g. --Odom/Strategy 1"),
         DeclareLaunchArgument("viz", default_value="false"),
+        DeclareLaunchArgument("stereo_ns", default_value="",
+                              description="Rectified pair namespace, e.g. /camera/rect (sim bags); empty = infra1/infra2"),
         OpaqueFunction(function=nodes),
     ])

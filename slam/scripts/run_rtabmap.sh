@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Run RTAB-Map on a sim dataset's bag and evaluate it against the ground truth.
 #   [RATE=0.2] scripts/run_rtabmap.sh <dataset_dir> <rgbd|stereo> <true|false (imu)> [tag] [extra rtabmap args...]
+# STEREO_NS=/camera/rect uses the rectified pair that sim/to_rosbag.py writes for sim datasets.
 # RATE slows the bag so odometry processes every frame (it drops frames at 1.0 on this laptop).
 set -euo pipefail
 
@@ -28,6 +29,7 @@ export ROS_LOCALHOST_ONLY=1
 
 LAUNCH_ARGS=(mode:="$MODE" imu:="$IMU" database:="$OUT/rtabmap.db")
 [ -n "$EXTRA" ] && LAUNCH_ARGS+=(args:="$EXTRA")
+[ -n "${STEREO_NS:-}" ] && LAUNCH_ARGS+=(stereo_ns:="$STEREO_NS")
 setsid ros2 launch "$REPO/ros/slam_bag.launch.py" "${LAUNCH_ARGS[@]}" > "$OUT/launch.log" 2>&1 &
 LAUNCH_PID=$!
 echo "$LAUNCH_PID" > "$OUT/launch.pid"
