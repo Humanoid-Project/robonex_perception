@@ -29,6 +29,7 @@ CAMERA_CENTER_HEAD = (0.0489, -0.0208, 0.1373)
 NECK_IN_BASE = (0.009861, 0.020159, 0.285242)
 CAMERA_CENTER_BASE = tuple(round(c + n, 6) for c, n in zip(CAMERA_CENTER_HEAD, NECK_IN_BASE))
 BASELINE_M = 0.050
+CHASE_WIDTH, CHASE_HEIGHT = 960, 540
 WIDTH, HEIGHT = 848, 480
 FX = FY = 426.0
 CX, CY = WIDTH / 2.0, HEIGHT / 2.0
@@ -73,7 +74,7 @@ def write_tum(path, rows):
 class WalkSim:
     """One-env walking sim with forced velocity commands, cameras and a physics-rate camera IMU log."""
 
-    def __init__(self, args, depth=True):
+    def __init__(self, args, depth=True, chase=False):
         import gymnasium as gym
         import torch
         from rsl_rl.runners import OnPolicyRunner
@@ -87,7 +88,7 @@ class WalkSim:
 
         self.args = args
         self.torch = torch
-        env_cfg = self._env_cfg(depth)
+        env_cfg = self._env_cfg(depth, chase)
         agent_cfg = load_cfg_from_registry(args.task, "rsl_rl_cfg_entry_point")
         env = gym.make(args.task, cfg=env_cfg)
         self.env = RslRlVecEnvWrapper(env, clip_actions=agent_cfg.clip_actions)
@@ -111,6 +112,8 @@ class WalkSim:
         scene = unwrapped.scene
         self.robot = scene["robot"]
         self.cam_left, self.cam_right, self.cam_imu = scene["cam_left"], scene["cam_right"], scene["cam_imu"]
+        self.cam_chase = scene["cam_chase"] if chase else None
+        self.chase_heading = None
         self.physics_dt = float(unwrapped.physics_dt)
         self.step_dt = float(unwrapped.step_dt)
         self.physics_steps = 0
@@ -128,7 +131,7 @@ class WalkSim:
         scene.update = update_and_sample
         self.obs = self.env.get_observations()
 
-    def _env_cfg(self, depth):
+    def _env_cfg(self, depth, chase):
         import isaaclab.sim as sim_utils
         from isaaclab.assets import AssetBaseCfg
         from isaaclab.sensors import CameraCfg, ImuCfg
@@ -187,6 +190,16 @@ class WalkSim:
             update_period=0.0,
         )
 
+        if chase:
+            env_cfg.scene.cam_chase = CameraCfg(
+                prim_path="{ENV_REGEX_NS}/chase_cam",
+                update_period=0.0,
+                height=CHASE_HEIGHT,
+                width=CHASE_WIDTH,
+                data_types=["rgb"],
+                spawn=sim_utils.PinholeCameraCfg(focal_length=18.0, clipping_range=(0.05, 60.0)),
+            )
+
         env_cfg.seed = args.seed
         env_cfg.commands.base_velocity.resampling_time_range = (1.0e9, 1.0e9)
         env_cfg.commands.base_velocity.rel_standing_envs = 0.0
@@ -234,6 +247,26 @@ class WalkSim:
         right = self.cam_right.data.output["rgb"][0, ..., :3].cpu().numpy()
         depth = out["distance_to_image_plane"][0, ..., 0].cpu().numpy() if "distance_to_image_plane" in out else None
         return left, right, depth
+
+    def update_chase(self, distance=2.6, height=1.4, smoothing=0.05):
+        """Move the third-person camera behind the robot; the heading is low-passed so gait sway does not shake it."""
+        torch = self.torch
+        pos = self.robot.data.root_pos_w[0]
+        q = self.robot.data.root_quat_w[0].tolist()
+        heading = math.atan2(2 * (q[0] * q[3] + q[1] * q[2]), 1 - 2 * (q[2] ** 2 + q[3] ** 2))
+        if self.chase_heading is None:
+            self.chase_heading = heading
+        self.chase_heading += smoothing * math.atan2(math.sin(heading - self.chase_heading),
+                                                     math.cos(heading - self.chase_heading))
+        forward = torch.tensor((math.cos(self.chase_heading), math.sin(self.chase_heading), 0.0), device=pos.device)
+        eye = pos - distance * forward
+        eye[2] = height
+        target = pos + 0.8 * forward
+        target[2] = 0.6
+        self.cam_chase.set_world_poses_from_view(eye.unsqueeze(0), target.unsqueeze(0))
+
+    def chase_image(self):
+        return self.cam_chase.data.output["rgb"][0, ..., :3].cpu().numpy()
 
     def take_imu(self):
         rows, self.imu_rows = self.imu_rows, []

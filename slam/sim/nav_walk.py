@@ -27,6 +27,8 @@ parser.add_argument("--image_every", type=int, default=2, help="Send a frame eve
 parser.add_argument("--max_time_s", type=float, default=240.0)
 parser.add_argument("--extrinsic_frames", type=int, default=20,
                     help="Standing frames used to measure the left/right camera extrinsic before walking")
+parser.add_argument("--video", action="store_true",
+                    help="Save a third-person follow camera and the head camera as JPEGs under <out>/video_frames")
 robot_sim.add_args(parser)
 AppLauncher.add_app_launcher_args(parser)
 args_cli = parser.parse_args()
@@ -42,7 +44,12 @@ import numpy as np
 def main():
     out = pathlib.Path(args_cli.out).resolve()
     out.mkdir(parents=True, exist_ok=True)
-    sim = robot_sim.WalkSim(args_cli, depth=False)
+    sim = robot_sim.WalkSim(args_cli, depth=False, chase=args_cli.video)
+    video_dir = out / "video_frames"
+    if args_cli.video:
+        (video_dir / "chase").mkdir(parents=True, exist_ok=True)
+        (video_dir / "head").mkdir(parents=True, exist_ok=True)
+        sim.update_chase()
     sim.warm_up()
 
     left_rows, right_rows = [], []
@@ -83,6 +90,12 @@ def main():
         if step % args_cli.image_every:
             continue
         rgb_l, rgb_r, _ = sim.images()
+        if args_cli.video:
+            cv2.imwrite(str(video_dir / "chase" / f"{t_ns}.jpg"), cv2.cvtColor(sim.chase_image(), cv2.COLOR_RGB2BGR),
+                        [cv2.IMWRITE_JPEG_QUALITY, 88])
+            cv2.imwrite(str(video_dir / "head" / f"{t_ns}.jpg"), cv2.cvtColor(rgb_l, cv2.COLOR_RGB2BGR),
+                        [cv2.IMWRITE_JPEG_QUALITY, 85])
+            sim.update_chase()
         imu = np.array(sim.take_imu(), dtype=np.float64).reshape(-1, 7)
         wire.send(sock, {"type": "frame", "t_ns": t_ns},
                   {"left": cv2.cvtColor(rgb_l, cv2.COLOR_RGB2GRAY), "right": cv2.cvtColor(rgb_r, cv2.COLOR_RGB2GRAY),
