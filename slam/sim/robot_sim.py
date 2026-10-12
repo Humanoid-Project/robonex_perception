@@ -33,6 +33,15 @@ CHASE_WIDTH, CHASE_HEIGHT = 960, 540
 WIDTH, HEIGHT = 848, 480
 FX = FY = 426.0
 CX, CY = WIDTH / 2.0, HEIGHT / 2.0
+# D435i IR stream modes; the focal length scales with the width so the field of view stays the same
+RESOLUTIONS = {"848x480": (848, 480), "1280x720": (1280, 720)}
+
+
+def set_resolution(name):
+    global WIDTH, HEIGHT, FX, FY, CX, CY
+    WIDTH, HEIGHT = RESOLUTIONS[name]
+    FX = FY = round(426.0 * WIDTH / 848, 3)
+    CX, CY = WIDTH / 2.0, HEIGHT / 2.0
 
 
 def add_args(parser):
@@ -45,6 +54,7 @@ def add_args(parser):
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--camera_parent", choices=("base_link", "head_link"), default="base_link",
                         help="Prim the cameras and the camera IMU hang from (both give the same pair, 2026-10-10)")
+    parser.add_argument("--resolution", choices=sorted(RESOLUTIONS), default="848x480", help="Stereo camera resolution")
 
 
 def git_head(path):
@@ -88,6 +98,7 @@ class WalkSim:
 
         self.args = args
         self.torch = torch
+        set_resolution(args.resolution)
         env_cfg = self._env_cfg(depth, chase)
         agent_cfg = load_cfg_from_registry(args.task, "rsl_rl_cfg_entry_point")
         env = gym.make(args.task, cfg=env_cfg)
