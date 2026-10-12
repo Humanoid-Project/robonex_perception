@@ -124,8 +124,10 @@ class WalkSim:
         def update_and_sample(dt):
             original_update(dt)
             self.physics_steps += 1
+            # read every step: the IMU's acceleration is a velocity difference since its last read, so the first read
+            # after a gap is a spike (2026-10-11 nav03: 45.8 deg tilt seeded the IMU filter and the odometry)
+            data = self.cam_imu.data
             if self.origin_steps is not None:
-                data = self.cam_imu.data
                 self.imu_rows.append((self.now_ns(), *data.ang_vel_b[0].tolist(), *data.lin_acc_b[0].tolist()))
 
         scene.update = update_and_sample

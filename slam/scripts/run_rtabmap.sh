@@ -3,6 +3,7 @@
 #   [RATE=0.2] scripts/run_rtabmap.sh <dataset_dir> <rgbd|stereo> <true|false (imu)> [tag] [extra rtabmap args...]
 # STEREO_NS=/camera/rect uses the rectified pair that sim/to_rosbag.py writes for sim datasets.
 # RATE slows the bag so odometry processes every frame (it drops frames at 1.0 on this laptop).
+# BAG plays another bag (e.g. a nav run's live_bag) and PLAY_TOPICS limits the topics played from it.
 set -euo pipefail
 
 DATASET=$(realpath "$1")
@@ -25,7 +26,8 @@ set -u
 export ROS_DOMAIN_ID=${ROS_DOMAIN_ID:-77}
 export ROS_LOCALHOST_ONLY=1
 
-[ -d "$DATASET/bag" ] || python3 "$REPO/sim/to_rosbag.py" "$DATASET"
+BAG=${BAG:-$DATASET/bag}
+[ -d "$BAG" ] || python3 "$REPO/sim/to_rosbag.py" "$DATASET"
 
 LAUNCH_ARGS=(mode:="$MODE" imu:="$IMU" database:="$OUT/rtabmap.db")
 [ -n "$EXTRA" ] && LAUNCH_ARGS+=(args:="$EXTRA")
@@ -34,7 +36,7 @@ setsid ros2 launch "$REPO/ros/slam_bag.launch.py" "${LAUNCH_ARGS[@]}" > "$OUT/la
 LAUNCH_PID=$!
 echo "$LAUNCH_PID" > "$OUT/launch.pid"
 sleep 5
-ros2 bag play "$DATASET/bag" --clock --qos-profile-overrides-path "$REPO/ros/bag_qos.yaml" --rate "${RATE:-1.0}" > "$OUT/play.log" 2>&1
+ros2 bag play "$BAG" ${PLAY_TOPICS:+--topics $PLAY_TOPICS} $([ -z "${PLAY_TOPICS:-}" ] && echo --clock) --qos-profile-overrides-path "$REPO/ros/bag_qos.yaml" --rate "${RATE:-1.0}" > "$OUT/play.log" 2>&1
 sleep 5
 kill -TERM -- "-$LAUNCH_PID"
 wait "$LAUNCH_PID" || true

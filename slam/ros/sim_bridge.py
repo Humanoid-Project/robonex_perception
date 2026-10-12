@@ -119,8 +119,8 @@ class Bridge(Node):
         msg.clock = stamp(t_ns)
         self.pub_clock.publish(msg)
 
-    def publish_frame(self, t_ns, arrays):
-        for row in arrays["imu"]:
+    def publish_imu(self, rows):
+        for row in rows:
             msg = Imu()
             msg.header.stamp = stamp(int(row[0]))
             msg.header.frame_id = "camera_imu_frame"
@@ -131,6 +131,9 @@ class Bridge(Node):
             # imu_filter_madgwick's subscription queue is small; a burst of a frame's 8-16 samples overflowed it
             # (2026-10-10: 18205 sent, 15688 filtered), so pace them
             time.sleep(self.args.imu_pace_s)
+
+    def publish_frame(self, t_ns, arrays):
+        self.publish_imu(arrays["imu"])
         self.publish_clock(t_ns)
         for side, image, (mx, my), p in (("left", arrays["left"], self.rect["maps"][0], self.rect["p1"]),
                                          ("right", arrays["right"], self.rect["maps"][1], self.rect["p2"])):
@@ -189,8 +192,10 @@ def main():
     ap.add_argument("--odom_timeout_s", type=float, default=10.0)
     ap.add_argument("--max_lost_frames", type=int, default=25)
     ap.add_argument("--imu_pace_s", type=float, default=0.001, help="Pause after each published IMU sample")
+    ap.add_argument("--imu_preroll_s", type=float, default=4.0,
+                    help="Publish only IMU (no images) this long first, so the IMU filter converges before odometry starts")
     ap.add_argument("--settle_s", type=float, default=3.0,
-                    help="Stand still this long after the first frame so the IMU filter and odometry settle")
+                    help="Stand still this long after the pre-roll so odometry settles")
     args = ap.parse_args()
     args.out.mkdir(parents=True, exist_ok=True)
     goals = [tuple(float(v) for v in part.split(",")) for part in args.goals.split(";")]
@@ -224,6 +229,11 @@ def main():
             log["isaac_status"] = header.get("status")
             break
         t_ns = header["t_ns"]
+        if t_ns < hello["t_ns"] + args.imu_preroll_s * 1e9:
+            node.publish_imu(arrays["imu"])
+            node.publish_clock(t_ns)
+            wire.send(conn, {"vx": 0.0, "wz": 0.0, "state": "preroll", "pose": None})
+            continue
         node.publish_frame(t_ns, arrays)
         odom = node.wait_odom(t_ns, args.odom_timeout_s)
         log["frames"] += 1
@@ -240,7 +250,7 @@ def main():
             lost_run = 0
             pose = node.map_pose(odom)
             x, y, yaw = pose[0, 3], pose[1, 3], yaw_of(pose[:3, :3])
-            if t_ns < hello["t_ns"] + args.settle_s * 1e9:
+            if t_ns < hello["t_ns"] + (args.imu_preroll_s + args.settle_s) * 1e9:
                 vx, wz, state, dist, index = 0.0, 0.0, "settle", None, 0
             else:
                 vx, wz, state, dist, index = controller(x, y, yaw)
@@ -262,7 +272,8 @@ def main():
     log.update({"goals": goals, "goals_world_xy": [g.tolist() for g in goals_world], "start_cam": start_cam.tolist(),
                 "reached": last_goal_index, "wall_time_s": time.time() - wall_start,
                 "controller": {k: getattr(args, k) for k in ("v_max", "v_min", "w_max", "k_v", "k_w",
-                                                               "turn_in_place_deg", "tolerance_m", "settle_s")},
+                                                               "turn_in_place_deg", "tolerance_m", "imu_preroll_s",
+                                                               "settle_s")},
                 "stereo": {"baseline_m": node.rect["baseline_m"], "rotation_deg": node.rect["rotation_deg"]}})
     (args.out / "nav_meta.json").write_text(json.dumps(log, indent=2))
     print(f"[bridge] done: {json.dumps({k: log[k] for k in ('reached', 'frames', 'odom_timeouts', 'lost_frames')})}",
