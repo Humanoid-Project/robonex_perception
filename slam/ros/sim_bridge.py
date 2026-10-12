@@ -59,6 +59,14 @@ class GoToGoal:
         self.k_v, self.k_w = k_v, k_w
         self.turn_in_place_rad = turn_in_place_rad
         self.tolerance_m = tolerance_m
+        self.origin = None
+
+    def set_origin(self, x, y, yaw):
+        """Goals are given relative to the robot's SLAM pose when it starts to move: the odometry frame's yaw comes
+        from the IMU filter's arbitrary initial heading (2026-10-13 nav04: 161 deg), not from the start heading."""
+        c, s = math.cos(yaw), math.sin(yaw)
+        self.goals = [(x + c * gx - s * gy, y + s * gx + c * gy) for gx, gy in self.goals]
+        self.origin = (x, y, yaw)
 
     def __call__(self, x, y, yaw):
         if self.index >= len(self.goals):
@@ -253,6 +261,8 @@ def main():
             if t_ns < hello["t_ns"] + (args.imu_preroll_s + args.settle_s) * 1e9:
                 vx, wz, state, dist, index = 0.0, 0.0, "settle", None, 0
             else:
+                if controller.origin is None:
+                    controller.set_origin(x, y, yaw)
                 vx, wz, state, dist, index = controller(x, y, yaw)
             reply.update({"vx": vx, "wz": wz, "state": state, "pose": tum_from_matrix(pose),
                           "goal_index": index, "goal_dist": None if dist is None else round(dist, 3)})
@@ -270,7 +280,8 @@ def main():
         wire.send(conn, reply)
 
     log.update({"goals": goals, "goals_world_xy": [g.tolist() for g in goals_world], "start_cam": start_cam.tolist(),
-                "reached": last_goal_index, "wall_time_s": time.time() - wall_start,
+                "reached": last_goal_index, "slam_origin": controller.origin,
+                "goals_slam_xy": [list(g) for g in controller.goals], "wall_time_s": time.time() - wall_start,
                 "controller": {k: getattr(args, k) for k in ("v_max", "v_min", "w_max", "k_v", "k_w",
                                                                "turn_in_place_deg", "tolerance_m", "imu_preroll_s",
                                                                "settle_s")},

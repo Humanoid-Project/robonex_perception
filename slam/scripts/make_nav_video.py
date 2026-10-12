@@ -27,6 +27,10 @@ def main():
     meta = json.loads((run / "nav_meta.json").read_text())
     gt = np.loadtxt(run / "groundtruth_cam_tum.txt")
     slam = np.loadtxt(run / "slam_cam_tum.txt")
+    if meta.get("slam_origin"):
+        sx, sy, syaw = meta["slam_origin"]
+        r = np.array([[math.cos(-syaw), -math.sin(-syaw)], [math.sin(-syaw), math.cos(-syaw)]])
+        slam[:, 1:3] = (r @ (slam[:, 1:3] - (sx, sy)).T).T
     y0 = yaw(gt[0, 4:])
     rot = np.array([[math.cos(-y0), -math.sin(-y0)], [math.sin(-y0), math.cos(-y0)]])
     gt_xy = (rot @ (gt[:, 1:3] - gt[0, 1:3]).T).T
