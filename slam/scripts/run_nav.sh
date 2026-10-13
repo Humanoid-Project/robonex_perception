@@ -23,6 +23,7 @@ source /opt/ros/humble/setup.bash
 set -u
 export ROS_DOMAIN_ID=${ROS_DOMAIN_ID:-77}
 export ROS_LOCALHOST_ONLY=1
+export FASTRTPS_DEFAULT_PROFILES_FILE=${FASTRTPS_DEFAULT_PROFILES_FILE:-$REPO/ros/fastdds_large_shm.xml}
 
 setsid ros2 launch "$REPO/ros/slam_bag.launch.py" mode:=stereo imu:=true stereo_ns:=/camera/rect \
     database:="$OUT/rtabmap.db" viz:="${VIZ:-false}" > "$OUT/launch.log" 2>&1 &

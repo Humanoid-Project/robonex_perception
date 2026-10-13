@@ -25,6 +25,7 @@ source /opt/ros/humble/setup.bash
 set -u
 export ROS_DOMAIN_ID=${ROS_DOMAIN_ID:-77}
 export ROS_LOCALHOST_ONLY=1
+export FASTRTPS_DEFAULT_PROFILES_FILE=${FASTRTPS_DEFAULT_PROFILES_FILE:-$REPO/ros/fastdds_large_shm.xml}
 
 BAG=${BAG:-$DATASET/bag}
 [ -d "$BAG" ] || python3 "$REPO/sim/to_rosbag.py" "$DATASET"
