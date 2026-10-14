@@ -49,6 +49,8 @@ def read_command(path, last):
     if not text or text == last:
         return None, last
     parts = text.split()
+    if len(parts) == 1 and parts[0] in ("stop", "park"):
+        return parts, text
     return parts[1:] if len(parts) > 1 else None, text
 
 
@@ -100,8 +102,14 @@ def main():
                 words, last_cmd = read_command(args.cmd_file, last_cmd)
                 if words:
                     op = words[0]
-                    if op == "goto" and len(words) == 2:
-                        target = min(max(math.radians(float(words[1])), low), high)
+                    try:
+                        goto_deg = float(words[1]) if op == "goto" and len(words) == 2 else None
+                    except ValueError:
+                        goto_deg = math.nan
+                    if goto_deg is not None and not math.isfinite(goto_deg):
+                        print(f"ignored command {words}", flush=True)
+                    elif goto_deg is not None:
+                        target = min(max(math.radians(goto_deg), low), high)
                         print(f"goto {math.degrees(target):+.1f} deg", flush=True)
                     elif op == "park":
                         target = low
