@@ -25,6 +25,8 @@ def main():
     args = ap.parse_args()
     run = args.run.resolve()
     meta = json.loads((run / "nav_meta.json").read_text())
+    isaac = json.loads((run / "isaac_meta.json").read_text())
+    label = f"{isaac.get('policy_label') or pathlib.Path(isaac['checkpoint']).parent.name}, {pathlib.Path(isaac['model']).stem}"
     gt = np.loadtxt(run / "groundtruth_cam_tum.txt")
     slam = np.loadtxt(run / "slam_cam_tum.txt")
     if meta.get("slam_origin"):
@@ -67,7 +69,7 @@ def main():
         cv2.putText(canvas, "SLAM", (8, 36), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (60, 60, 240), 1)
         cv2.putText(canvas, "goal", (8, 54), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (255, 160, 60), 1)
         right = np.vstack([head, canvas])
-        cv2.putText(chase, f"t = {t - 1.0:5.1f} s   policy W96E, ver2 max, SLAM-only navigation", (12, 28),
+        cv2.putText(chase, f"t = {t - 1.0:5.1f} s   policy {label}, SLAM-only navigation", (12, 28),
                     cv2.FONT_HERSHEY_SIMPLEX, 0.7, (255, 255, 255), 2)
         writer.write(np.hstack([chase, right]))
     writer.release()

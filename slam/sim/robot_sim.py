@@ -1,4 +1,4 @@
-"""Shared Isaac setup for the SLAM sims: W96E walking on the ver2 max model with a D435i-like stereo pair and IMU.
+"""Shared Isaac setup for the SLAM sims: W137E walking on the ver2-3 edu model with a D435i-like stereo pair and IMU.
 
 Import the module before the app starts only for its constants and `add_args`; `WalkSim` needs a running app.
 """
@@ -11,7 +11,7 @@ import sys
 
 PROJECT = pathlib.Path(__file__).resolve().parents[2]
 WALKING = PROJECT / "robonex-walking"
-W96E_CHECKPOINT = WALKING / "logs/rsl_rl/robonex_walking_v2_edu/2026-09-30_22-49-43_W96_v2_edu_friction/model_999.pt"
+W137_CHECKPOINT = WALKING / "logs/rsl_rl/robonex_walking_v2_edu/2026-10-15_03-23-06_W137s43_v2_3_edu_strafe_s43/model_999.pt"
 ASSET_ROOT = "https://omniverse-content-production.s3-us-west-2.amazonaws.com/Assets/Isaac/5.1/Isaac"
 SCENES = {
     "grid": None,
@@ -20,15 +20,14 @@ SCENES = {
     "office": f"{ASSET_ROOT}/Environments/Office/office.usd",
 }
 
-# D435i on the ver2 max head (neck_pitch_joint at 0). The camera box in head_link.stl spans
-# x 0.0239..0.0489, y -0.0658..0.0242, z 0.1248..0.1498 (head_link frame), so its front-face centre is
-# (0.0489, -0.0208, 0.1373). The imagers are placed symmetrically about that centre with the D435 50 mm
-# baseline; the real module's left imager is not exactly at the centre + 25 mm.
-CAMERA_CENTER_HEAD = (0.0489, -0.0208, 0.1373)
-# neck_pitch_joint origin in base_link (ver2 robonex_max.urdf); the neck is a fixed joint at 0 in the max USD.
-NECK_IN_BASE = (0.009861, 0.020159, 0.285242)
-CAMERA_CENTER_BASE = tuple(round(c + n, 6) for c, n in zip(CAMERA_CENTER_HEAD, NECK_IN_BASE))
 BASELINE_M = 0.050
+# D435i on the ver2-3 edu head (user, Fusion 360, 2026-10-16): front-glass centre at base_link (57.425, 0, 367.30) mm
+# (Fusion y -> robot x, Fusion z -> robot z). realsense2_description _d435.urdf.xacro: the depth origin (left imager,
+# infra1) is 4.3 mm behind the glass and 17.5 mm left of the module centre; infra2 is 50 mm right of it.
+D435I_INFRA1_BASE = (0.057425 - 0.0043, 0.0175, 0.36730)
+CAMERA_CENTER_BASE = (D435I_INFRA1_BASE[0], D435I_INFRA1_BASE[1] - BASELINE_M / 2.0, D435I_INFRA1_BASE[2])
+# _d435i_imu_modules.urdf.xacro: accel/gyro frame in camera_link (= infra1)
+IMU_IN_CAMERA_LINK = (-0.01174, -0.00552, 0.0051)
 CHASE_WIDTH, CHASE_HEIGHT = 960, 540
 WIDTH, HEIGHT = 848, 480
 FX = FY = 426.0
@@ -45,15 +44,13 @@ def set_resolution(name):
 
 
 def add_args(parser):
-    parser.add_argument("--task", type=str, default="RoboNex-Walking-V2-Max-v0")
-    parser.add_argument("--checkpoint", type=str, default=str(W96E_CHECKPOINT))
+    parser.add_argument("--task", type=str, default="RoboNex-Walking-V2-Edu-v0")
+    parser.add_argument("--checkpoint", type=str, default=str(W137_CHECKPOINT))
     parser.add_argument("--scene", choices=sorted(SCENES), default="warehouse")
     parser.add_argument("--spawn", type=float, nargs=3, default=(0.0, 0.0, 180.0), metavar=("X", "Y", "YAW_DEG"))
     parser.add_argument("--warmup_steps", type=int, default=50, help="Policy steps at zero command before the run")
     parser.add_argument("--no_slew_limit", action="store_true", help="Do not apply the deploy slew limiter")
     parser.add_argument("--seed", type=int, default=0)
-    parser.add_argument("--camera_parent", choices=("base_link", "head_link"), default="base_link",
-                        help="Prim the cameras and the camera IMU hang from (both give the same pair, 2026-10-10)")
     parser.add_argument("--resolution", choices=sorted(RESOLUTIONS), default="848x480", help="Stereo camera resolution")
 
 
@@ -160,7 +157,7 @@ class WalkSim:
         print(f"[sim] randomization off; kept events: {disable_randomization(env_cfg)}")
 
         robot = env_cfg.scene.robot
-        robot.spawn.usd_path = str(robot_usd("max"))
+        robot.spawn.usd_path = str(robot_usd("edu"))
         robot.init_state.pos = (args.spawn[0], args.spawn[1], robot.init_state.pos[2])
         robot.init_state.rot = yaw_quat(args.spawn[2])
 
@@ -175,11 +172,11 @@ class WalkSim:
                 ),
             )
 
-        center = self.camera_center()
+        center = CAMERA_CENTER_BASE
 
         def camera_cfg(name, y_offset, data_types):
             return CameraCfg(
-                prim_path=f"{{ENV_REGEX_NS}}/Robot/{args.camera_parent}/{name}",
+                prim_path=f"{{ENV_REGEX_NS}}/Robot/base_link/{name}",
                 update_period=0.0,
                 height=HEIGHT,
                 width=WIDTH,
@@ -198,8 +195,8 @@ class WalkSim:
         env_cfg.scene.cam_left = camera_cfg("cam_left", BASELINE_M / 2.0, left_types)
         env_cfg.scene.cam_right = camera_cfg("cam_right", -BASELINE_M / 2.0, ["rgb"])
         env_cfg.scene.cam_imu = ImuCfg(
-            prim_path=f"{{ENV_REGEX_NS}}/Robot/{args.camera_parent}",
-            offset=ImuCfg.OffsetCfg(pos=center, rot=(1.0, 0.0, 0.0, 0.0)),
+            prim_path=f"{{ENV_REGEX_NS}}/Robot/base_link",
+            offset=ImuCfg.OffsetCfg(pos=self.imu_position(), rot=(1.0, 0.0, 0.0, 0.0)),
             update_period=0.0,
         )
 
@@ -219,8 +216,8 @@ class WalkSim:
         env_cfg.episode_length_s = 1.0e6
         return env_cfg
 
-    def camera_center(self):
-        return CAMERA_CENTER_BASE if self.args.camera_parent == "base_link" else CAMERA_CENTER_HEAD
+    def imu_position(self):
+        return tuple(i + o for i, o in zip(D435I_INFRA1_BASE, IMU_IN_CAMERA_LINK))
 
     def set_command(self, vx, vy, wz):
         self.command[:] = self.torch.tensor((vx, vy, wz), device=self.unwrapped.device)
@@ -289,8 +286,8 @@ class WalkSim:
         return {
             "width": WIDTH, "height": HEIGHT, "fx": FX, "fy": FY, "cx": CX, "cy": CY,
             "baseline_m": BASELINE_M,
-            "parent": self.args.camera_parent,
-            "center_in_parent": list(self.camera_center()),
+            "parent": "base_link",
+            "center_in_parent": list(CAMERA_CENTER_BASE),
             "left_in_center": [0.0, BASELINE_M / 2.0, 0.0],
             "right_in_center": [0.0, -BASELINE_M / 2.0, 0.0],
             "frame_convention": "camera_link = cam_left (infra1) body frame: x forward, y left, z up; "
@@ -305,10 +302,10 @@ class WalkSim:
         args = self.args
         return {
             "task": args.task,
-            "model": str(robot_usd("max")),
+            "robot": args.robot,
+            "model": str(robot_usd("edu")),
             "checkpoint": str(pathlib.Path(args.checkpoint).resolve()),
-            "policy_label": "W96E" if pathlib.Path(args.checkpoint).resolve() == W96E_CHECKPOINT else None,
-            "upper_joints": "arms and neck are fixed joints at 0 in the ver2 max closed-loop USD (not articulation DOFs)",
+            "policy_label": "W137E" if pathlib.Path(args.checkpoint).resolve() == W137_CHECKPOINT else None,
             "scene": args.scene,
             "scene_usd": SCENES[args.scene],
             "spawn": list(args.spawn),
@@ -316,8 +313,8 @@ class WalkSim:
             "policy_hz": 1.0 / self.step_dt,
             "imu_hz": 1.0 / self.physics_dt,
             "camera": self.camera_meta(),
-            "imu_in_camera_link": [0.0, -BASELINE_M / 2.0, 0.0],
-            "imu_note": "ideal IMU at the camera centre (gravity included, no noise or bias); body axes = camera_link",
+            "imu_in_camera_link": list(IMU_IN_CAMERA_LINK),
+            "imu_note": "ideal IMU (gravity included, no noise or bias); body axes = camera_link",
             "time_origin": "t = 1.0 s at the start of recording",
             "action": self.action_effective,
             "commits": {"robonex-walking": git_head(WALKING), "robonex-description": git_head(PROJECT / "robonex-description"),
