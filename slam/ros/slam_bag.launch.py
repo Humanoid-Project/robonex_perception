@@ -1,7 +1,7 @@
-"""RTAB-Map on a recorded bag with realsense2_camera topic names (sim or real).
+"""RTAB-Map on realsense2_camera topics: a recorded bag (sim or real) or a live D435i (sim_time:=false).
 
     ros2 launch ros/slam_bag.launch.py mode:=rgbd imu:=true database:=/abs/path/rtabmap.db
-Play the bag separately with `ros2 bag play <bag> --clock`.
+Play the bag separately with `ros2 bag play <bag> --clock`. scripts/run_d435i.sh starts a live camera with it.
 """
 
 from launch import LaunchDescription
@@ -17,11 +17,12 @@ def nodes(context):
     extra = LaunchConfiguration("args").perform(context)
     viz = LaunchConfiguration("viz").perform(context).lower() == "true"
     stereo_ns = LaunchConfiguration("stereo_ns").perform(context)
-    if mode not in ("rgbd", "stereo"):
-        raise ValueError("mode must be rgbd or stereo")
+    sim_time = LaunchConfiguration("sim_time").perform(context).lower() == "true"
+    if mode not in ("rgbd", "color", "stereo"):
+        raise ValueError("mode must be rgbd, color or stereo")
 
     params = {
-        "use_sim_time": True,
+        "use_sim_time": sim_time,
         "frame_id": "camera_link",
         "subscribe_odom_info": True,
         "approx_sync": False,
@@ -34,6 +35,14 @@ def nodes(context):
             ("rgb/image", "/camera/infra1/image_rect_raw"),
             ("rgb/camera_info", "/camera/infra1/camera_info"),
             ("depth/image", "/camera/depth/image_rect_raw"),
+        ]
+        odom_exe = "rgbd_odometry"
+    elif mode == "color":
+        params["subscribe_depth"] = True
+        remap = [
+            ("rgb/image", "/camera/color/image_raw"),
+            ("rgb/camera_info", "/camera/color/camera_info"),
+            ("depth/image", "/camera/aligned_depth_to_color/image_raw"),
         ]
         odom_exe = "rgbd_odometry"
     else:
@@ -58,7 +67,7 @@ def nodes(context):
     if use_imu:
         launch.append(Node(
             package="imu_filter_madgwick", executable="imu_filter_madgwick_node", output="screen",
-            parameters=[{"use_sim_time": True, "use_mag": False, "world_frame": "enu", "publish_tf": False}],
+            parameters=[{"use_sim_time": sim_time, "use_mag": False, "world_frame": "enu", "publish_tf": False}],
             remappings=[("imu/data_raw", "/camera/imu")]))
     if viz:
         launch.append(Node(package="rtabmap_viz", executable="rtabmap_viz", output="screen",
@@ -68,12 +77,14 @@ def nodes(context):
 
 def generate_launch_description():
     return LaunchDescription([
-        DeclareLaunchArgument("mode", default_value="rgbd", description="rgbd (infra1 + depth) or stereo (infra1 + infra2)"),
+        DeclareLaunchArgument("mode", default_value="rgbd",
+                              description="rgbd (infra1 + depth), color (color + aligned depth) or stereo (infra1 + infra2)"),
         DeclareLaunchArgument("imu", default_value="true"),
         DeclareLaunchArgument("database", default_value="/tmp/rtabmap.db"),
         DeclareLaunchArgument("args", default_value="", description="Extra RTAB-Map parameters, e.g. --Odom/Strategy 1"),
         DeclareLaunchArgument("viz", default_value="false"),
         DeclareLaunchArgument("stereo_ns", default_value="",
                               description="Rectified pair namespace, e.g. /camera/rect (sim bags); empty = infra1/infra2"),
+        DeclareLaunchArgument("sim_time", default_value="true", description="false for a live camera"),
         OpaqueFunction(function=nodes),
     ])
