@@ -1,0 +1,91 @@
+#!/usr/bin/env bash
+# Goal navigation on the real robot from this laptop: the D435i localizes in a copy of a saved RTAB-Map database
+# (scripts/run_d435i.sh with LOCALIZE_DB, ROBOT=true) and ros/real_nav.py sends velocity commands to real/policy_nav.py
+# over UDP. Prints the policy command to run by hand; never starts it. Ctrl-C stops the nav node first (stop burst), then
+# the camera and RTAB-Map.
+#   scripts/run_real_nav.sh <out_dir> <map.db> "<goals x,y;x,y>" [--host <orin ip>] [extra real_nav.py args...]
+# Goals are in the map frame of <map.db>. MODE=color|stereo (default color, as the map was made); VIZ, RECORD and
+# CAMERA_PITCH_DEG go to run_d435i.sh. --host defaults to 127.0.0.1 (policy on this laptop).
+set -euo pipefail
+
+OUT=$(realpath -m "$1")
+DB=$2
+GOALS=$3
+shift 3
+REPO=$(dirname "$(dirname "$(realpath "$0")")")
+HOST=127.0.0.1
+PORT=15800
+NAV_ARGS=()
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --host) HOST=$2; shift 2 ;;
+        --port) PORT=$2; shift 2 ;;
+        *) NAV_ARGS+=("$1"); shift ;;
+    esac
+done
+if [ ! -f "$DB" ]; then
+    echo "$DB not found" >&2
+    exit 1
+fi
+DB=$(realpath "$DB")
+if [ -e "$OUT" ]; then
+    echo "$OUT exists" >&2
+    exit 1
+fi
+mkdir -p "$OUT"
+set +u
+source /opt/ros/humble/setup.bash
+set -u
+export ROS_DOMAIN_ID=${ROS_DOMAIN_ID:-77}
+export ROS_LOCALHOST_ONLY=1
+export FASTRTPS_DEFAULT_PROFILES_FILE=${FASTRTPS_DEFAULT_PROFILES_FILE:-$REPO/ros/fastdds_large_shm.xml}
+
+POLICY=2026-10-15_W137s43E_v2_3_edu_strafe_c120_iter999
+echo "================ policy command (run it yourself; this script never starts it) ================"
+if [ "$HOST" = 127.0.0.1 ] || [ "$HOST" = localhost ]; then
+    echo "On this laptop, in a second terminal:"
+    echo "  cd $(dirname "$REPO")/robonex-deploy && .venv/bin/python $REPO/real/policy_nav.py \\"
+    echo "    --policy policies/$POLICY/policy.onnx --nav-port $PORT --telemetry --log"
+else
+    LAPTOP_IP=$(ip -4 route get "$HOST" 2>/dev/null | sed -n 's/.* src \([0-9.]*\).*/\1/p')
+    echo "Copy real/ to the Orin once (or pull robonex-slam there):"
+    echo "  ssh js@$HOST mkdir -p ~/humanoid_project/robonex-slam/real && rsync -av $REPO/real/nav_udp.py \\"
+    echo "    $REPO/real/policy_nav.py js@$HOST:~/humanoid_project/robonex-slam/real/"
+    echo "On the Orin, inside tmux:"
+    echo "  cd ~/humanoid_project/robonex-deploy && .venv/bin/python ~/humanoid_project/robonex-slam/real/policy_nav.py \\"
+    echo "    --policy policies/$POLICY/policy.onnx --nav-bind 0.0.0.0 --nav-peer ${LAPTOP_IP:-<laptop ip>} \\"
+    echo "    --nav-port $PORT --telemetry --log"
+fi
+echo "Nav starts disarmed there: press n once the robot walks in place stably; SPACE or any drive key takes over."
+echo "==============================================================================================="
+
+LOCALIZE_DB="$DB" ROBOT=true setsid "$REPO/scripts/run_d435i.sh" "$OUT/slam" "${MODE:-color}" > "$OUT/d435i.log" 2>&1 &
+SLAM_PID=$!
+setsid python3 "$REPO/ros/real_nav.py" --out "$OUT/nav" --goals="$GOALS" --host "$HOST" --port "$PORT" \
+    "${NAV_ARGS[@]}" > "$OUT/nav.log" 2>&1 &
+NAV_PID=$!
+echo "$SLAM_PID $NAV_PID" > "$OUT/pids"
+tail -n +1 -f --pid="$NAV_PID" "$OUT/nav.log" &
+
+alive() {
+    local state
+    state=$(ps -o stat= -p "$1" 2>/dev/null) && [ "${state:0:1}" != Z ]
+}
+
+stop() {
+    trap - INT TERM
+    echo "stopping the nav node..."
+    kill -TERM "$NAV_PID" 2>/dev/null || true
+    for _ in $(seq 50); do alive "$NAV_PID" || break; sleep 0.2; done
+    alive "$NAV_PID" && kill -KILL "$NAV_PID" 2>/dev/null || true
+    echo "stopping camera and RTAB-Map..."
+    kill -TERM "$SLAM_PID" 2>/dev/null || true
+    for _ in $(seq 120); do alive "$SLAM_PID" || break; sleep 1; done
+    rm -f "$OUT/pids"
+    tail -2 "$OUT/nav.log"
+    exit 0
+}
+trap stop INT TERM
+echo "localizing in a copy of $DB; nav log in $OUT/nav. Ctrl-C to stop."
+wait "$NAV_PID" || true
+stop

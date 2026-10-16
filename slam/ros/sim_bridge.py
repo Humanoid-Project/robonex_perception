@@ -31,6 +31,7 @@ from tf2_ros import Buffer, StaticTransformBroadcaster, TransformListener
 REPO = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO / "sim"))
 import wire  # noqa: E402
+from goto_goal import GoToGoal  # noqa: E402
 from to_rosbag import (  # noqa: E402
     IDENTITY,
     OPTICAL_IN_BODY,
@@ -45,43 +46,6 @@ from to_rosbag import (  # noqa: E402
 
 def yaw_of(rot):
     return math.atan2(rot[1, 0], rot[0, 0])
-
-
-def wrap(angle):
-    return math.atan2(math.sin(angle), math.cos(angle))
-
-
-class GoToGoal:
-    def __init__(self, goals, v_max, v_min, w_max, k_v, k_w, turn_in_place_rad, tolerance_m):
-        self.goals = goals
-        self.index = 0
-        self.v_max, self.v_min, self.w_max = v_max, v_min, w_max
-        self.k_v, self.k_w = k_v, k_w
-        self.turn_in_place_rad = turn_in_place_rad
-        self.tolerance_m = tolerance_m
-        self.origin = None
-
-    def set_origin(self, x, y, yaw):
-        """Goals are given relative to the robot's SLAM pose when it starts to move: the odometry frame's yaw comes
-        from the IMU filter's arbitrary initial heading (2026-10-13 nav04: 161 deg), not from the start heading."""
-        c, s = math.cos(yaw), math.sin(yaw)
-        self.goals = [(x + c * gx - s * gy, y + s * gx + c * gy) for gx, gy in self.goals]
-        self.origin = (x, y, yaw)
-
-    def __call__(self, x, y, yaw):
-        if self.index >= len(self.goals):
-            return 0.0, 0.0, "done", None, None
-        gx, gy = self.goals[self.index]
-        dist = math.hypot(gx - x, gy - y)
-        if dist < self.tolerance_m:
-            self.index += 1
-            return self(x, y, yaw) if self.index < len(self.goals) else (0.0, 0.0, "done", dist, self.index - 1)
-        err = wrap(math.atan2(gy - y, gx - x) - yaw)
-        wz = max(-self.w_max, min(self.w_max, self.k_w * err))
-        if abs(err) > self.turn_in_place_rad:
-            return 0.0, wz, "turn", dist, self.index
-        vx = max(self.v_min, min(self.v_max, self.k_v * dist)) * max(0.0, math.cos(err))
-        return vx, wz, "drive", dist, self.index
 
 
 class Bridge(Node):
