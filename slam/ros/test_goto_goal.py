@@ -188,5 +188,25 @@ class Fixes(unittest.TestCase):
         self.assertEqual(gates[-1], "stale")
 
 
+class Goals(unittest.TestCase):
+    def test_replace_goal_keeps_reached_and_drops_the_rest(self):
+        c = GoToGoal([(1.0, 0.0), (2.0, 0.0)], 0.25, 0.1, 0.2, 0.5, 1.0, math.radians(35), 0.25)
+        c.command(1.0, 0.0, 0.0)
+        self.assertEqual(c.index, 1)
+        c.replace_goal(0.0, 3.0)
+        self.assertEqual(c.goals, [(1.0, 0.0), (0.0, 3.0)])
+        self.assertEqual(c.index, 1)
+
+    def test_replace_goal_after_done_runs_again(self):
+        c = GoToGoal([(1.0, 0.0)], 0.25, 0.1, 0.2, 0.5, 1.0, math.radians(35), 0.25)
+        c.command(1.0, 0.0, 0.0)
+        self.assertTrue(c.done)
+        c.replace_goal(3.0, 0.0)
+        self.assertFalse(c.done)
+        vx, _, wz = c.command(1.0, 0.0, 0.0)
+        self.assertGreater(vx, 0.0)
+        self.assertEqual(wz, 0.0)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

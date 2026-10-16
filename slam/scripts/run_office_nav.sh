@@ -3,6 +3,9 @@
 # first-test limits filled in.
 #   CAMERA_PITCH_DEG=<deg> scripts/run_office_nav.sh pose
 #       localize only and print the pose at 2 Hz (to read waypoints); commands go to an unused port (15899)
+#   CAMERA_PITCH_DEG=<deg> scripts/run_office_nav.sh dry ["<x,y;x,y>"]
+#       dry run: localize and compute the commands for the goals (scripts/office_goal.sh x y replaces the goal) but send them to
+#       the unused port 15899, so no policy can receive them; FENCE optional
 #   CAMERA_PITCH_DEG=<deg> FENCE=xmin,xmax,ymin,ymax scripts/run_office_nav.sh go "<x,y;x,y>" [extra real_nav.py args]
 # MAP (default data/real/map03/rebuilt/rtabmap.db); SPEED=first (default: 0.15 m/s, 0.15 rad/s) or normal (nav
 # defaults 0.25 m/s, limits 0.30/0.10/0.20). Output in data/real/nav/<time>_<pose|go>. Never starts the policy.
@@ -22,6 +25,18 @@ case "$CMD" in
     pose)
         PRINT_POLICY=false exec "$REPO/scripts/run_real_nav.sh" "$REPO/data/real/nav/${STAMP}_pose" "$MAP" "" --port 15899 \
             --goal_topic /office_nav/goal
+        ;;
+    dry)
+        GOALS=${2:-}
+        case "${SPEED:-first}" in
+            first) LIMITS=(--max_cmd 0.15,0.10,0.15 --v_max 0.15 --v_min 0.08 --w_max 0.15) ;;
+            normal) LIMITS=() ;;
+            *) echo "SPEED is first or normal" >&2; exit 1 ;;
+        esac
+        FENCE_ARGS=()
+        [ -n "${FENCE:-}" ] && FENCE_ARGS=(--fence="$FENCE")
+        PRINT_POLICY=false exec "$REPO/scripts/run_real_nav.sh" "$REPO/data/real/nav/${STAMP}_dry" "$MAP" "$GOALS" \
+            --port 15899 --goal_topic /office_nav/goal --goal_replace "${FENCE_ARGS[@]}" "${LIMITS[@]}"
         ;;
     go)
         GOALS=${2:-}
@@ -43,7 +58,7 @@ case "$CMD" in
             --fence="$FENCE" "${LIMITS[@]}" "$@"
         ;;
     *)
-        sed -n 2,8p "$0" >&2
+        sed -n 2,11p "$0" >&2
         exit 1
         ;;
 esac

@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+# Add a goal (map frame, metres) to a running run_office_nav.sh dry / pose session.
+#   scripts/office_goal.sh <x> <y>
+set -euo pipefail
+if [ $# -ne 2 ]; then
+    echo "usage: scripts/office_goal.sh <x> <y>" >&2
+    exit 1
+fi
+set +u
+source /opt/ros/humble/setup.bash
+set -u
+export ROS_DOMAIN_ID=${ROS_DOMAIN_ID:-78}
+export ROS_LOCALHOST_ONLY=1
+ros2 topic pub --once /office_nav/goal geometry_msgs/msg/PoseStamped \
+    "{header: {frame_id: map}, pose: {position: {x: $1, y: $2}, orientation: {w: 1.0}}}"

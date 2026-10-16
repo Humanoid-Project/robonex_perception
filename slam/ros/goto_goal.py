@@ -55,6 +55,9 @@ class GoToGoal:
     def add_goal(self, x, y):
         self.goals = list(self.goals) + [(float(x), float(y))]
 
+    def replace_goal(self, x, y):
+        self.goals = list(self.goals[:self.index]) + [(float(x), float(y))]
+
     def command(self, x, y, yaw):
         self.last = self(x, y, yaw)
         vx, wz = self.last[0], self.last[1]

@@ -116,8 +116,12 @@ class RealNav(Node):
         if msg.header.frame_id != self.args.map_frame:
             self.get_logger().warn(f"goal in frame '{msg.header.frame_id}' ignored; use {self.args.map_frame}")
             return
-        self.gate.controller.add_goal(msg.pose.position.x, msg.pose.position.y)
-        self.get_logger().info(f"goal {len(self.gate.controller.goals) - 1} added: "
+        controller = self.gate.controller
+        if self.args.goal_replace:
+            controller.replace_goal(msg.pose.position.x, msg.pose.position.y)
+        else:
+            controller.add_goal(msg.pose.position.x, msg.pose.position.y)
+        self.get_logger().info(f"goal {len(controller.goals) - 1} {'set' if self.args.goal_replace else 'added'}: "
                                f"({msg.pose.position.x:.2f}, {msg.pose.position.y:.2f})")
 
     def pose(self):
@@ -184,6 +188,8 @@ def main():
     ap.add_argument("--out", type=pathlib.Path, required=True)
     ap.add_argument("--goals", type=str, default="",
                     help='"x,y;x,y;..." in metres in the map frame; write --goals="-1,0;..." when it starts with -')
+    ap.add_argument("--goal_replace", action="store_true",
+                    help="A goal from --goal_topic replaces the goals not reached yet instead of queueing after them")
     ap.add_argument("--goal_topic", type=str, default="",
                     help="PoseStamped topic whose messages append a goal, e.g. /goal_pose (RViz); empty = off")
     ap.add_argument("--host", type=str, default="127.0.0.1", help="Address of real/policy_nav.py")
