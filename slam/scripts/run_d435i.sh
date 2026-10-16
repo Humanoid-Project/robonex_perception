@@ -6,6 +6,7 @@
 # stereo: infra1 + infra2 (rectified on the device), IR projector off (stereo odometry, as in the sim)
 # RECORD=false skips the bag; VIZ=false skips rtabmap_viz.
 # LOCALIZE_DB=<map>/rtabmap.db copies that map to <out_dir>/rtabmap.db and localizes in the copy (the map is not changed).
+# EXTEND_DB=<map>/rtabmap.db copies that map to <out_dir>/rtabmap.db and maps a new session into the copy.
 # ROBOT=true: camera on the robot head, base_link TF published and RTAB-Map tracks base_link; CAMERA_PITCH_DEG (0).
 set -euo pipefail
 
@@ -23,6 +24,15 @@ if [ -n "$LOCALIZE_DB" ] && [ ! -f "$LOCALIZE_DB" ]; then
     echo "$LOCALIZE_DB not found" >&2
     exit 1
 fi
+EXTEND_DB=${EXTEND_DB:-}
+if [ -n "$EXTEND_DB" ] && [ ! -f "$EXTEND_DB" ]; then
+    echo "$EXTEND_DB not found" >&2
+    exit 1
+fi
+if [ -n "$LOCALIZE_DB" ] && [ -n "$EXTEND_DB" ]; then
+    echo "LOCALIZE_DB and EXTEND_DB are exclusive" >&2
+    exit 1
+fi
 if [ -e "$OUT" ]; then
     echo "$OUT exists" >&2
     exit 1
@@ -31,6 +41,10 @@ mkdir -p "$OUT"
 if [ -n "$LOCALIZE_DB" ]; then
     cp "$LOCALIZE_DB" "$OUT/rtabmap.db"
     realpath "$LOCALIZE_DB" > "$OUT/localize_db"
+fi
+if [ -n "$EXTEND_DB" ]; then
+    cp "$EXTEND_DB" "$OUT/rtabmap.db"
+    realpath "$EXTEND_DB" > "$OUT/extend_db"
 fi
 set +u
 source /opt/ros/humble/setup.bash
@@ -64,6 +78,7 @@ fi
 sleep 5
 LAUNCH_ARGS=(mode:="$MODE" imu:=true sim_time:=false database:="$OUT/rtabmap.db" viz:="${VIZ:-true}")
 [ -n "$LOCALIZE_DB" ] && LAUNCH_ARGS+=(localization:=true)
+[ -n "$EXTEND_DB" ] && LAUNCH_ARGS+=(extend:=true)
 [ "${ROBOT:-false}" = true ] && LAUNCH_ARGS+=(robot_frame:=true frame_id:=base_link camera_pitch_deg:="${CAMERA_PITCH_DEG:-0}")
 [ -n "$EXTRA" ] && LAUNCH_ARGS+=(args:="$EXTRA")
 setsid ros2 launch "$REPO/ros/slam_bag.launch.py" "${LAUNCH_ARGS[@]}" > "$OUT/slam.log" 2>&1 &

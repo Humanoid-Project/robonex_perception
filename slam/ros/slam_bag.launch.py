@@ -2,7 +2,8 @@
 
     ros2 launch ros/slam_bag.launch.py mode:=rgbd imu:=true database:=/abs/path/rtabmap.db
 Play the bag separately with `ros2 bag play <bag> --clock`. scripts/run_d435i.sh starts a live camera with it.
-localization:=true keeps the database and only localizes in it; robot_frame:=true adds the base_link TF of the robot
+localization:=true keeps the database and only localizes in it; extend:=true keeps the database and adds a new mapping
+session to it (linked to the old sessions where loop closures find them); robot_frame:=true adds the base_link TF of the robot
 head mount (ros/robot_tf.launch.py), and frame_id:=base_link makes RTAB-Map track base_link instead of the camera.
 """
 
@@ -24,6 +25,7 @@ def nodes(context):
     stereo_ns = LaunchConfiguration("stereo_ns").perform(context)
     sim_time = LaunchConfiguration("sim_time").perform(context).lower() == "true"
     localization = LaunchConfiguration("localization").perform(context).lower() == "true"
+    extend = LaunchConfiguration("extend").perform(context).lower() == "true"
     robot_frame = LaunchConfiguration("robot_frame").perform(context).lower() == "true"
     frame_id = LaunchConfiguration("frame_id").perform(context)
     if mode not in ("rgbd", "color", "stereo"):
@@ -74,6 +76,8 @@ def nodes(context):
     if localization:
         slam_params["Mem/IncrementalMemory"] = "false"
         slam_params["Mem/InitWMWithAllNodes"] = "true"
+    elif extend:
+        slam_params["Mem/InitWMWithAllNodes"] = "true"
     extra_args = extra.split() if extra else []
     slam_args = []
     i = 0
@@ -87,7 +91,7 @@ def nodes(context):
         Node(package="rtabmap_odom", executable=odom_exe, output="screen",
              parameters=[params], remappings=remap, arguments=extra_args),
         Node(package="rtabmap_slam", executable="rtabmap", output="screen", parameters=[slam_params], remappings=remap,
-             arguments=([] if localization else ["-d"]) + slam_args),
+             arguments=([] if localization or extend else ["-d"]) + slam_args),
     ]
     if robot_frame:
         launch.append(IncludeLaunchDescription(
@@ -119,6 +123,8 @@ def generate_launch_description():
         DeclareLaunchArgument("sim_time", default_value="true", description="false for a live camera"),
         DeclareLaunchArgument("localization", default_value="false",
                               description="true: keep the database (no -d) and localize in it without adding nodes"),
+        DeclareLaunchArgument("extend", default_value="false",
+                              description="true: keep the database (no -d) and map a new session into it"),
         DeclareLaunchArgument("robot_frame", default_value="false",
                               description="true: publish the static TF between base_link and camera_link"),
         DeclareLaunchArgument("frame_id", default_value="camera_link",

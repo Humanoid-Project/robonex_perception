@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Rebuild a map from a run_d435i.sh bag: plays only the camera topics, the raw IMU and /tf_static with --clock, so
 # odometry, the IMU filter and RTAB-Map run again (the recorded /odom, /imu/data and /tf are not played).
-#   [RATE=0.5] [VIZ=false] scripts/replay_d435i.sh <bag_dir> <out_dir> <color|stereo> [extra RTAB-Map args...]
+# EXTEND_DB=<map>/rtabmap.db copies that map to <out_dir>/rtabmap.db and adds the bag as a new session.
+#   [RATE=0.5] [VIZ=false] [EXTEND_DB=...] scripts/replay_d435i.sh <bag_dir> <out_dir> <color|stereo> [extra RTAB-Map args...]
 set -euo pipefail
 
 BAG=$(realpath "$1")
@@ -18,7 +19,16 @@ if [ -e "$OUT" ]; then
     echo "$OUT exists" >&2
     exit 1
 fi
+EXTEND_DB=${EXTEND_DB:-}
+if [ -n "$EXTEND_DB" ] && [ ! -f "$EXTEND_DB" ]; then
+    echo "$EXTEND_DB not found" >&2
+    exit 1
+fi
 mkdir -p "$OUT"
+if [ -n "$EXTEND_DB" ]; then
+    cp "$EXTEND_DB" "$OUT/rtabmap.db"
+    realpath "$EXTEND_DB" > "$OUT/extend_db"
+fi
 set +u
 source /opt/ros/humble/setup.bash
 set -u
@@ -36,6 +46,7 @@ fi
 TOPICS+=(/camera/imu /tf_static)
 
 LAUNCH_ARGS=(mode:="$MODE" imu:=true sim_time:=true database:="$OUT/rtabmap.db" viz:="${VIZ:-false}")
+[ -n "$EXTEND_DB" ] && LAUNCH_ARGS+=(extend:=true)
 [ -n "$EXTRA" ] && LAUNCH_ARGS+=(args:="$EXTRA")
 setsid ros2 launch "$REPO/ros/slam_bag.launch.py" "${LAUNCH_ARGS[@]}" > "$OUT/slam.log" 2>&1 &
 SLAM_PID=$!
