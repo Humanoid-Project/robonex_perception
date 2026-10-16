@@ -74,11 +74,13 @@ def main():
     fig.canvas.manager.set_window_title("Office nav: click to set the goal")
     ax.scatter(xy[:, 0], xy[:, 1], s=1, c=colors, marker="s", linewidths=0, alpha=0.6)
     ax.plot(path[:, 0], path[:, 1], color="k", lw=1.5, label="mapping path (walked)")
-    robot_arrow = [None]
+    (robot_dot,) = ax.plot([], [], "o", color="tab:blue", mec="white", mew=2, ms=16, zorder=7,
+                           label="robot (localized pose, heading)")
+    (robot_heading,) = ax.plot([], [], "-", color="tab:blue", lw=4, zorder=7)
+    robot_text = ax.text(0, 0, "", color="tab:blue", fontsize=10, fontweight="bold", zorder=8)
     trail_x, trail_y = [], []
     (trail,) = ax.plot([], [], color="tab:blue", lw=1, alpha=0.6)
     (goal_mark,) = ax.plot([], [], "r*", ms=22, mec="white", label="active goal", zorder=6)
-    ax.plot([], [], color="tab:blue", lw=6, label="robot (localized pose, heading)")
     title = ax.set_title(node.status, fontsize=9, family="monospace")
     ax.set_aspect("equal")
     ax.grid(True, alpha=0.4)
@@ -101,10 +103,10 @@ def main():
         pose = node.pose()
         if pose is not None:
             x, y, yaw = pose
-            if robot_arrow[0] is not None:
-                robot_arrow[0].remove()
-            robot_arrow[0] = ax.arrow(x, y, 0.8 * math.cos(yaw), 0.8 * math.sin(yaw), width=0.15,
-                                      facecolor="tab:blue", edgecolor="white", length_includes_head=True, zorder=5)
+            robot_dot.set_data([x], [y])
+            robot_heading.set_data([x, x + 1.0 * math.cos(yaw)], [y, y + 1.0 * math.sin(yaw)])
+            robot_text.set_position((x + 0.3, y + 0.3))
+            robot_text.set_text(f"robot ({x:.2f}, {y:.2f}, {math.degrees(yaw):.0f}°)")
             if not trail_x or math.hypot(x - trail_x[-1], y - trail_y[-1]) > 0.05:
                 trail_x.append(x)
                 trail_y.append(y)
