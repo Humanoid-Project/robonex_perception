@@ -74,11 +74,20 @@ def nodes(context):
     if localization:
         slam_params["Mem/IncrementalMemory"] = "false"
         slam_params["Mem/InitWMWithAllNodes"] = "true"
+    extra_args = extra.split() if extra else []
+    slam_args = []
+    i = 0
+    while i < len(extra_args):
+        if extra_args[i].startswith("--Odom"):
+            i += 2 if i + 1 < len(extra_args) and not extra_args[i + 1].startswith("--") else 1
+            continue
+        slam_args.append(extra_args[i])
+        i += 1
     launch = [
         Node(package="rtabmap_odom", executable=odom_exe, output="screen",
-             parameters=[params], remappings=remap, arguments=extra.split() if extra else []),
+             parameters=[params], remappings=remap, arguments=extra_args),
         Node(package="rtabmap_slam", executable="rtabmap", output="screen", parameters=[slam_params], remappings=remap,
-             arguments=([] if localization else ["-d"]) + (extra.split() if extra else [])),
+             arguments=([] if localization else ["-d"]) + slam_args),
     ]
     if robot_frame:
         launch.append(IncludeLaunchDescription(
