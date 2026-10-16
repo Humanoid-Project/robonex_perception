@@ -9,6 +9,7 @@
 #   CAMERA_PITCH_DEG=<deg> FENCE=xmin,xmax,ymin,ymax scripts/run_office_nav.sh go "<x,y;x,y>" [extra real_nav.py args]
 # MAP (default data/real/map03/rebuilt/rtabmap.db); SPEED=first (default: 0.15 m/s, 0.15 rad/s) or normal (nav
 # defaults 0.25 m/s, limits 0.30/0.10/0.20). Output in data/real/nav/<time>_<pose|go>. Never starts the policy.
+# ROS_DOMAIN_ID is OFFICE_ROS_DOMAIN_ID (78), not the shell's, so office_gui.sh and office_goal.sh always find it.
 set -euo pipefail
 
 REPO=$(dirname "$(dirname "$(realpath "$0")")")
@@ -19,6 +20,7 @@ if [ -z "${CAMERA_PITCH_DEG:-}" ]; then
     exit 1
 fi
 export CAMERA_PITCH_DEG
+export ROS_DOMAIN_ID=${OFFICE_ROS_DOMAIN_ID:-78}
 STAMP=$(date '+%Y-%m-%d_%H-%M-%S')
 
 case "$CMD" in

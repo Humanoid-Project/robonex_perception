@@ -6,7 +6,9 @@ A left click on the map sets the goal (/goal_pose, map frame); clicks are ignore
 """
 
 import math
+import os
 import pathlib
+import time
 import signal
 import sys
 
@@ -35,13 +37,15 @@ class Gui(Node):
         self.create_subscription(PoseStamped, "/office_nav/active_goal", self._on_goal, 1)
         self.create_subscription(String, "/office_nav/status", self._on_status, 1)
         self.goal = None
-        self.status = "waiting for run_office_nav.sh ..."
+        self.status = None
+        self.status_at = None
 
     def _on_goal(self, msg):
         self.goal = (msg.pose.position.x, msg.pose.position.y)
 
     def _on_status(self, msg):
         self.status = msg.data
+        self.status_at = time.monotonic()
 
     def pose(self):
         try:
@@ -81,7 +85,7 @@ def main():
     trail_x, trail_y = [], []
     (trail,) = ax.plot([], [], color="tab:blue", lw=1, alpha=0.6)
     (goal_mark,) = ax.plot([], [], "r*", ms=22, mec="white", label="active goal", zorder=6)
-    title = ax.set_title(node.status, fontsize=9, family="monospace")
+    title = ax.set_title("", fontsize=9, family="monospace")
     ax.set_aspect("equal")
     ax.grid(True, alpha=0.4)
     ax.set_xlabel("x [m] (map frame)")
@@ -112,7 +116,11 @@ def main():
                 trail_y.append(y)
                 trail.set_data(trail_x, trail_y)
         goal_mark.set_data([node.goal[0]] if node.goal else [], [node.goal[1]] if node.goal else [])
-        title.set_text(node.status[6:] if node.status.startswith("[nav] ") else node.status)
+        if node.status_at is None or time.monotonic() - node.status_at > 3.0:
+            title.set_text(f"no status from run_office_nav.sh on ROS_DOMAIN_ID {os.environ.get('ROS_DOMAIN_ID', '0')}"
+                           " (start it with scripts/run_office_nav.sh; same domain?)")
+        else:
+            title.set_text(node.status[6:] if node.status.startswith("[nav] ") else node.status)
         fig.canvas.draw_idle()
 
     fig.canvas.mpl_connect("button_press_event", on_click)
