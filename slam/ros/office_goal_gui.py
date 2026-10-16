@@ -1,0 +1,128 @@
+"""Top view of the office map for a running run_office_nav.sh session: walls and furniture, the path walked while
+mapping (grey), the robot's localized pose (blue arrow), the active goal (red star) and real_nav's status line.
+A left click on the map sets the goal (/goal_pose, map frame); clicks are ignored while zoom or pan is selected.
+
+    python3 ros/office_goal_gui.py <map_dir>
+"""
+
+import math
+import pathlib
+import signal
+import sys
+
+import matplotlib
+matplotlib.use("TkAgg")
+import matplotlib.pyplot as plt  # noqa: E402
+import numpy as np  # noqa: E402
+import rclpy  # noqa: E402
+import rclpy.time  # noqa: E402
+from geometry_msgs.msg import PoseStamped  # noqa: E402
+from rclpy.node import Node  # noqa: E402
+from rclpy.signals import SignalHandlerOptions  # noqa: E402
+from std_msgs.msg import String  # noqa: E402
+from tf2_ros import Buffer, TransformListener  # noqa: E402
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+from office_plan import plan_points  # noqa: E402
+
+
+class Gui(Node):
+    def __init__(self):
+        super().__init__("office_goal_gui")
+        self.tf_buffer = Buffer()
+        self.tf_listener = TransformListener(self.tf_buffer, self)
+        self.goal_pub = self.create_publisher(PoseStamped, "/goal_pose", 1)
+        self.create_subscription(PoseStamped, "/office_nav/active_goal", self._on_goal, 1)
+        self.create_subscription(String, "/office_nav/status", self._on_status, 1)
+        self.goal = None
+        self.status = "waiting for run_office_nav.sh ..."
+
+    def _on_goal(self, msg):
+        self.goal = (msg.pose.position.x, msg.pose.position.y)
+
+    def _on_status(self, msg):
+        self.status = msg.data
+
+    def pose(self):
+        try:
+            tf = self.tf_buffer.lookup_transform("map", "base_link", rclpy.time.Time())
+        except Exception:
+            return None
+        t, q = tf.transform.translation, tf.transform.rotation
+        return t.x, t.y, math.atan2(2 * (q.w * q.z + q.x * q.y), 1 - 2 * (q.y * q.y + q.z * q.z))
+
+    def send_goal(self, x, y):
+        msg = PoseStamped()
+        msg.header.frame_id = "map"
+        msg.header.stamp = self.get_clock().now().to_msg()
+        msg.pose.position.x, msg.pose.position.y = float(x), float(y)
+        msg.pose.orientation.w = 1.0
+        self.goal_pub.publish(msg)
+
+
+def main():
+    map_dir = pathlib.Path(sys.argv[1])
+    xy, rgb, _ = plan_points(map_dir)
+    colors = np.stack([(rgb >> 16) & 255, (rgb >> 8) & 255, rgb & 255], 1) / 255.0
+    path = np.loadtxt(map_dir / "slam_poses.txt")[:, 1:3]
+
+    rclpy.init(signal_handler_options=SignalHandlerOptions.NO)
+    signal.signal(signal.SIGINT, lambda *_: plt.close("all"))
+    signal.signal(signal.SIGTERM, lambda *_: plt.close("all"))
+    node = Gui()
+    fig, ax = plt.subplots(figsize=(13, 8))
+    fig.canvas.manager.set_window_title("Office nav: click to set the goal")
+    ax.scatter(xy[:, 0], xy[:, 1], s=1, c=colors, marker="s", linewidths=0, alpha=0.6)
+    ax.plot(path[:, 0], path[:, 1], color="k", lw=1.5, label="mapping path (walked)")
+    robot_arrow = [None]
+    trail_x, trail_y = [], []
+    (trail,) = ax.plot([], [], color="tab:blue", lw=1, alpha=0.6)
+    (goal_mark,) = ax.plot([], [], "r*", ms=22, mec="white", label="active goal", zorder=6)
+    ax.plot([], [], color="tab:blue", lw=6, label="robot (localized pose, heading)")
+    title = ax.set_title(node.status, fontsize=9, family="monospace")
+    ax.set_aspect("equal")
+    ax.grid(True, alpha=0.4)
+    ax.set_xlabel("x [m] (map frame)")
+    ax.set_ylabel("y [m]")
+    ax.legend(loc="upper left")
+    fig.tight_layout()
+
+    def on_click(event):
+        if event.inaxes is not ax or event.button != 1 or fig.canvas.manager.toolbar.mode:
+            return
+        node.send_goal(event.xdata, event.ydata)
+        print(f"[gui] goal ({event.xdata:.2f}, {event.ydata:.2f})", flush=True)
+
+    def tick():
+        if not rclpy.ok():
+            return
+        for _ in range(20):
+            rclpy.spin_once(node, timeout_sec=0.0)
+        pose = node.pose()
+        if pose is not None:
+            x, y, yaw = pose
+            if robot_arrow[0] is not None:
+                robot_arrow[0].remove()
+            robot_arrow[0] = ax.arrow(x, y, 0.8 * math.cos(yaw), 0.8 * math.sin(yaw), width=0.15,
+                                      facecolor="tab:blue", edgecolor="white", length_includes_head=True, zorder=5)
+            if not trail_x or math.hypot(x - trail_x[-1], y - trail_y[-1]) > 0.05:
+                trail_x.append(x)
+                trail_y.append(y)
+                trail.set_data(trail_x, trail_y)
+        goal_mark.set_data([node.goal[0]] if node.goal else [], [node.goal[1]] if node.goal else [])
+        title.set_text(node.status[6:] if node.status.startswith("[nav] ") else node.status)
+        fig.canvas.draw_idle()
+
+    fig.canvas.mpl_connect("button_press_event", on_click)
+    timer = fig.canvas.new_timer(interval=200)
+    timer.add_callback(tick)
+    timer.start()
+    try:
+        plt.show()
+    finally:
+        node.destroy_node()
+        rclpy.try_shutdown()
+
+
+if __name__ == "__main__":
+    main()

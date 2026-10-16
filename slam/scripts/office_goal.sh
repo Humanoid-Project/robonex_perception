@@ -11,5 +11,5 @@ source /opt/ros/humble/setup.bash
 set -u
 export ROS_DOMAIN_ID=${ROS_DOMAIN_ID:-78}
 export ROS_LOCALHOST_ONLY=1
-ros2 topic pub --once /office_nav/goal geometry_msgs/msg/PoseStamped \
+ros2 topic pub -t 3 -r 5 -w 1 /goal_pose geometry_msgs/msg/PoseStamped \
     "{header: {frame_id: map}, pose: {position: {x: $1, y: $2}, orientation: {w: 1.0}}}"

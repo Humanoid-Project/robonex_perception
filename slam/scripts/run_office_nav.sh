@@ -24,7 +24,7 @@ STAMP=$(date '+%Y-%m-%d_%H-%M-%S')
 case "$CMD" in
     pose)
         PRINT_POLICY=false exec "$REPO/scripts/run_real_nav.sh" "$REPO/data/real/nav/${STAMP}_pose" "$MAP" "" --port 15899 \
-            --goal_topic /office_nav/goal
+            --goal_topic /goal_pose
         ;;
     dry)
         GOALS=${2:-}
@@ -36,7 +36,7 @@ case "$CMD" in
         FENCE_ARGS=()
         [ -n "${FENCE:-}" ] && FENCE_ARGS=(--fence="$FENCE")
         PRINT_POLICY=false exec "$REPO/scripts/run_real_nav.sh" "$REPO/data/real/nav/${STAMP}_dry" "$MAP" "$GOALS" \
-            --port 15899 --goal_topic /office_nav/goal --goal_replace "${FENCE_ARGS[@]}" "${LIMITS[@]}"
+            --port 15899 --goal_topic /goal_pose --goal_replace "${FENCE_ARGS[@]}" "${LIMITS[@]}"
         ;;
     go)
         GOALS=${2:-}

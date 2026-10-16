@@ -25,6 +25,7 @@ from nav_msgs.msg import Odometry
 from rclpy.node import Node
 from rclpy.signals import SignalHandlerOptions
 from rtabmap_msgs.msg import Info, OdomInfo
+from std_msgs.msg import String
 from tf2_ros import Buffer, TransformListener
 
 REPO = pathlib.Path(__file__).resolve().parents[1]
@@ -75,6 +76,8 @@ class RealNav(Node):
         self.create_subscription(PoseWithCovarianceStamped, args.localization_topic, self._on_localization, 10)
         if args.goal_topic:
             self.create_subscription(PoseStamped, args.goal_topic, self._on_goal, 10)
+        self.goal_pub = self.create_publisher(PoseStamped, "/office_nav/active_goal", 1)
+        self.status_pub = self.create_publisher(String, "/office_nav/status", 1)
         self.ticks = 0
         self.send_errors = 0
         self.gate_counts = {}
@@ -173,14 +176,29 @@ class RealNav(Node):
         self.writer.writerow(self.row)
         if self.ticks % max(1, round(self.args.rate / self.args.status_hz)) == 0:
             self.status()
+            self.publish_goal()
+
+    def publish_goal(self):
+        controller = self.gate.controller
+        if controller.done:
+            return
+        gx, gy = controller.goals[controller.index]
+        msg = PoseStamped()
+        msg.header.frame_id = self.args.map_frame
+        msg.header.stamp = self.get_clock().now().to_msg()
+        msg.pose.position.x, msg.pose.position.y = float(gx), float(gy)
+        msg.pose.orientation.w = 1.0
+        self.goal_pub.publish(msg)
 
     def status(self):
         r = self.row
         goals = self.gate.controller.goals
         pose = "none" if not r["x"] else f"({r['x']}, {r['y']}, {r['yaw_deg']} deg) age {r['pose_age']} s"
-        print(f"[nav] {r['gate']:<11} goal {min(r['goal_index'] + 1, len(goals))}/{len(goals)} "
-              f"d {r['goal_dist'] or '-'} m  pose {pose}  cmd ({r['vx']}, {r['vy']}, {r['wz']})  "
-              f"jumps {r['jumps']}", flush=True)
+        line = (f"[nav] {r['gate']:<11} goal {min(r['goal_index'] + 1, len(goals))}/{len(goals)} "
+                f"d {r['goal_dist'] or '-'} m  pose {pose}  cmd ({r['vx']}, {r['vy']}, {r['wz']})  "
+                f"jumps {r['jumps']}")
+        print(line, flush=True)
+        self.status_pub.publish(String(data=line))
 
 
 def main():
