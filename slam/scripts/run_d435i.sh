@@ -5,6 +5,8 @@
 # color:  color + depth aligned to color, IR projector on (RGB-D odometry)
 # stereo: infra1 + infra2 (rectified on the device), IR projector off (stereo odometry, as in the sim)
 # RECORD=false skips the bag; VIZ=false skips rtabmap_viz.
+# LOCALIZE_DB=<map>/rtabmap.db copies that map to <out_dir>/rtabmap.db and localizes in the copy (the map is not changed).
+# ROBOT=true: camera on the robot head, base_link TF published and RTAB-Map tracks base_link; CAMERA_PITCH_DEG (0).
 set -euo pipefail
 
 OUT=$(realpath -m "$1")
@@ -16,11 +18,20 @@ if [ "$MODE" != color ] && [ "$MODE" != stereo ]; then
     echo "mode must be color or stereo" >&2
     exit 1
 fi
+LOCALIZE_DB=${LOCALIZE_DB:-}
+if [ -n "$LOCALIZE_DB" ] && [ ! -f "$LOCALIZE_DB" ]; then
+    echo "$LOCALIZE_DB not found" >&2
+    exit 1
+fi
 if [ -e "$OUT" ]; then
     echo "$OUT exists" >&2
     exit 1
 fi
 mkdir -p "$OUT"
+if [ -n "$LOCALIZE_DB" ]; then
+    cp "$LOCALIZE_DB" "$OUT/rtabmap.db"
+    realpath "$LOCALIZE_DB" > "$OUT/localize_db"
+fi
 set +u
 source /opt/ros/humble/setup.bash
 set -u
@@ -41,17 +52,19 @@ else
     TOPICS=(/camera/infra1/image_rect_raw /camera/infra1/camera_info
         /camera/infra2/image_rect_raw /camera/infra2/camera_info)
 fi
-TOPICS+=(/camera/imu /tf_static)
+TOPICS+=(/camera/imu /tf_static /tf /localization_pose)
 
 setsid ros2 launch realsense2_camera rs_launch.py "${CAMERA_ARGS[@]}" > "$OUT/camera.log" 2>&1 &
 CAMERA_PID=$!
 RECORD_PID=
 if [ "${RECORD:-true}" = true ]; then
-    setsid ros2 bag record -o "$OUT/bag" "${TOPICS[@]}" /imu/data /odom /tf > "$OUT/record.log" 2>&1 &
+    setsid ros2 bag record -o "$OUT/bag" "${TOPICS[@]}" /imu/data /odom > "$OUT/record.log" 2>&1 &
     RECORD_PID=$!
 fi
 sleep 5
 LAUNCH_ARGS=(mode:="$MODE" imu:=true sim_time:=false database:="$OUT/rtabmap.db" viz:="${VIZ:-true}")
+[ -n "$LOCALIZE_DB" ] && LAUNCH_ARGS+=(localization:=true)
+[ "${ROBOT:-false}" = true ] && LAUNCH_ARGS+=(robot_frame:=true frame_id:=base_link camera_pitch_deg:="${CAMERA_PITCH_DEG:-0}")
 [ -n "$EXTRA" ] && LAUNCH_ARGS+=(args:="$EXTRA")
 setsid ros2 launch "$REPO/ros/slam_bag.launch.py" "${LAUNCH_ARGS[@]}" > "$OUT/slam.log" 2>&1 &
 SLAM_PID=$!
@@ -75,6 +88,10 @@ stop() {
     exit 0
 }
 trap stop INT TERM
-echo "mapping in $OUT ($MODE). Walk slowly, turn slowly, come back to the start. Ctrl-C to stop."
+if [ -n "$LOCALIZE_DB" ]; then
+    echo "localizing in $OUT/rtabmap.db (copy of $LOCALIZE_DB, $MODE). Ctrl-C to stop."
+else
+    echo "mapping in $OUT ($MODE). Walk slowly, turn slowly, come back to the start. Ctrl-C to stop."
+fi
 wait "$SLAM_PID" || true
 stop

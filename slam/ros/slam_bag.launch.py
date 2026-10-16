@@ -2,10 +2,15 @@
 
     ros2 launch ros/slam_bag.launch.py mode:=rgbd imu:=true database:=/abs/path/rtabmap.db
 Play the bag separately with `ros2 bag play <bag> --clock`. scripts/run_d435i.sh starts a live camera with it.
+localization:=true keeps the database and only localizes in it; robot_frame:=true adds the base_link TF of the robot
+head mount (ros/robot_tf.launch.py), and frame_id:=base_link makes RTAB-Map track base_link instead of the camera.
 """
 
+import os
+
 from launch import LaunchDescription
-from launch.actions import DeclareLaunchArgument, OpaqueFunction
+from launch.actions import DeclareLaunchArgument, IncludeLaunchDescription, OpaqueFunction
+from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
 
@@ -18,12 +23,19 @@ def nodes(context):
     viz = LaunchConfiguration("viz").perform(context).lower() == "true"
     stereo_ns = LaunchConfiguration("stereo_ns").perform(context)
     sim_time = LaunchConfiguration("sim_time").perform(context).lower() == "true"
+    localization = LaunchConfiguration("localization").perform(context).lower() == "true"
+    robot_frame = LaunchConfiguration("robot_frame").perform(context).lower() == "true"
+    frame_id = LaunchConfiguration("frame_id").perform(context)
     if mode not in ("rgbd", "color", "stereo"):
         raise ValueError("mode must be rgbd, color or stereo")
+    if frame_id not in ("camera_link", "base_link"):
+        raise ValueError("frame_id must be camera_link or base_link")
+    if frame_id == "base_link" and not robot_frame:
+        raise ValueError("frame_id:=base_link needs robot_frame:=true")
 
     params = {
         "use_sim_time": sim_time,
-        "frame_id": "camera_link",
+        "frame_id": frame_id,
         "subscribe_odom_info": True,
         "approx_sync": False,
         "wait_imu_to_init": use_imu,
@@ -58,12 +70,22 @@ def nodes(context):
     if use_imu:
         remap.append(("imu", "/imu/data"))
 
+    slam_params = dict(params)
+    if localization:
+        slam_params["Mem/IncrementalMemory"] = "false"
+        slam_params["Mem/InitWMWithAllNodes"] = "true"
     launch = [
         Node(package="rtabmap_odom", executable=odom_exe, output="screen",
              parameters=[params], remappings=remap, arguments=extra.split() if extra else []),
-        Node(package="rtabmap_slam", executable="rtabmap", output="screen",
-             parameters=[params], remappings=remap, arguments=["-d"] + (extra.split() if extra else [])),
+        Node(package="rtabmap_slam", executable="rtabmap", output="screen", parameters=[slam_params], remappings=remap,
+             arguments=([] if localization else ["-d"]) + (extra.split() if extra else [])),
     ]
+    if robot_frame:
+        launch.append(IncludeLaunchDescription(
+            PythonLaunchDescriptionSource(os.path.join(os.path.dirname(os.path.abspath(__file__)), "robot_tf.launch.py")),
+            launch_arguments={"camera_pitch_deg": LaunchConfiguration("camera_pitch_deg").perform(context),
+                              "invert": str(frame_id != "base_link").lower(),
+                              "sim_time": str(sim_time).lower()}.items()))
     if use_imu:
         launch.append(Node(
             package="imu_filter_madgwick", executable="imu_filter_madgwick_node", output="screen",
@@ -86,5 +108,12 @@ def generate_launch_description():
         DeclareLaunchArgument("stereo_ns", default_value="",
                               description="Rectified pair namespace, e.g. /camera/rect (sim bags); empty = infra1/infra2"),
         DeclareLaunchArgument("sim_time", default_value="true", description="false for a live camera"),
+        DeclareLaunchArgument("localization", default_value="false",
+                              description="true: keep the database (no -d) and localize in it without adding nodes"),
+        DeclareLaunchArgument("robot_frame", default_value="false",
+                              description="true: publish the static TF between base_link and camera_link"),
+        DeclareLaunchArgument("frame_id", default_value="camera_link",
+                              description="RTAB-Map base frame: camera_link (handheld) or base_link (robot_frame:=true)"),
+        DeclareLaunchArgument("camera_pitch_deg", default_value="0", description="D435i pitch on the head, nose down"),
         OpaqueFunction(function=nodes),
     ])
