@@ -1,6 +1,6 @@
 """Compare live odometry (/odom), the IMU filter output (/imu/data) and ground truth (/groundtruth/pose) in a nav live_bag.
 
-    python3 scripts/bag_odom_vs_gt.py data/nav/<run>/live_bag
+    python3 sim/bag_odom_vs_gt.py data/runs/sim/nav/<run>/live_bag
 """
 
 import sys

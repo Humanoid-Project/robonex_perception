@@ -1,4 +1,4 @@
-"""Top view of a map's walls and furniture (ros/office_goal_gui.py): the points of <map_dir>/map_cloud.ply between
+"""Top view of a map's walls and furniture (common/nav/office_goal_gui.py): the points of <map_dir>/map_cloud.ply between
 0.15 m above the floor and 1.6 m on vertical surfaces (|normal z| < 0.5; floor = the lowest histogram peak under the
 camera path), one per 5 cm cell."""
 

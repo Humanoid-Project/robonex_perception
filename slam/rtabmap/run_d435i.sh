@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Live RTAB-Map mapping with a D435i on this machine: camera driver + IMU filter + RTAB-Map + rtabmap_viz, and a bag
 # of the camera topics for offline replays. Ctrl-C stops everything and exports the poses and the point cloud.
-#   scripts/run_d435i.sh <out_dir> <color|stereo> [extra RTAB-Map args...]
+#   rtabmap/run_d435i.sh <out_dir> <color|stereo> [extra RTAB-Map args...]
 # color:  color + depth aligned to color, IR projector on (RGB-D odometry)
 # stereo: infra1 + infra2 (rectified on the device), IR projector off (stereo odometry, as in the sim)
 # RECORD=false skips the bag; VIZ=false skips rtabmap_viz.
@@ -51,7 +51,7 @@ source /opt/ros/humble/setup.bash
 set -u
 export ROS_DOMAIN_ID=${ROS_DOMAIN_ID:-78}
 export ROS_LOCALHOST_ONLY=1
-export FASTRTPS_DEFAULT_PROFILES_FILE=${FASTRTPS_DEFAULT_PROFILES_FILE:-$REPO/ros/fastdds_large_shm.xml}
+export FASTRTPS_DEFAULT_PROFILES_FILE=${FASTRTPS_DEFAULT_PROFILES_FILE:-$REPO/common/camera/fastdds_large_shm.xml}
 
 CAMERA_ARGS=(camera_namespace:=/ camera_name:=camera enable_sync:=true
     enable_gyro:=true enable_accel:=true gyro_fps:=200 accel_fps:=250 unite_imu_method:=2)
@@ -62,7 +62,7 @@ if [ "$MODE" = color ]; then
         /camera/aligned_depth_to_color/image_raw /camera/aligned_depth_to_color/camera_info)
 else
     CAMERA_ARGS+=(enable_color:=false enable_depth:=false enable_infra1:=true enable_infra2:=true
-        depth_module.infra_profile:=848,480,30 config_file:="$REPO/ros/d435i_emitter_off.yaml")
+        depth_module.infra_profile:=848,480,30 config_file:="$REPO/common/camera/d435i_emitter_off.yaml")
     TOPICS=(/camera/infra1/image_rect_raw /camera/infra1/camera_info
         /camera/infra2/image_rect_raw /camera/infra2/camera_info)
 fi
@@ -81,7 +81,7 @@ LAUNCH_ARGS=(mode:="$MODE" imu:=true sim_time:=false database:="$OUT/rtabmap.db"
 [ -n "$EXTEND_DB" ] && LAUNCH_ARGS+=(extend:=true)
 [ "${ROBOT:-false}" = true ] && LAUNCH_ARGS+=(robot_frame:=true frame_id:=base_link camera_pitch_deg:="${CAMERA_PITCH_DEG:-0}")
 [ -n "$EXTRA" ] && LAUNCH_ARGS+=(args:="$EXTRA")
-setsid ros2 launch "$REPO/ros/slam_bag.launch.py" "${LAUNCH_ARGS[@]}" > "$OUT/slam.log" 2>&1 &
+setsid ros2 launch "$REPO/rtabmap/slam_bag.launch.py" "${LAUNCH_ARGS[@]}" > "$OUT/slam.log" 2>&1 &
 SLAM_PID=$!
 echo "$CAMERA_PID $RECORD_PID $SLAM_PID" > "$OUT/pids"
 

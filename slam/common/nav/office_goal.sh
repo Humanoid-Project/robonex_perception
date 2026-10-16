@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # Add a goal (map frame, metres) to a running run_office_nav.sh dry / pose session.
-#   scripts/office_goal.sh <x> <y>
+#   common/nav/office_goal.sh <x> <y>
 set -euo pipefail
 if [ $# -ne 2 ]; then
-    echo "usage: scripts/office_goal.sh <x> <y>" >&2
+    echo "usage: common/nav/office_goal.sh <x> <y>" >&2
     exit 1
 fi
 set +u

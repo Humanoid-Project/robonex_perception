@@ -4,7 +4,7 @@ Reads the robot pose map->base_link from TF (RTAB-Map in localization mode), run
 gates, limits and slew limit, and sends the velocity command to real/policy_nav.py over UDP (real/nav_udp.py) at 20 Hz.
 Any gate other than "run" sends mode "stop" (zero). Logs every tick to <out>/nav_log.csv.
 
-    python3 ros/real_nav.py --out data/real_nav/<name> --goals "4,0;4,-2;0,0" [--host <orin ip>]
+    python3 common/nav/real_nav.py --out data/runs/real/<name> --goals "4,0;4,-2;0,0" [--host <orin ip>]
 Goals are x, y in metres in the map frame of the RTAB-Map database being localized in.
 """
 
@@ -28,9 +28,9 @@ from rtabmap_msgs.msg import Info, OdomInfo
 from std_msgs.msg import String
 from tf2_ros import Buffer, TransformListener
 
-REPO = pathlib.Path(__file__).resolve().parents[1]
+REPO = pathlib.Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO / "real"))
-sys.path.insert(0, str(REPO / "ros"))
+sys.path.insert(0, str(REPO / "common/nav"))
 from goto_goal import NAV_ACCEL, NAV_MAX, GoToGoal, NavGate  # noqa: E402
 from nav_udp import NavSender  # noqa: E402
 

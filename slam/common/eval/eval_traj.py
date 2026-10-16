@@ -1,6 +1,6 @@
 """Compare an estimated TUM trajectory with ground truth: ATE after SE(3) alignment, RPE, and a top-view plot.
 
-    python3 scripts/eval_traj.py <groundtruth_tum.txt> <estimate_tum.txt> [--out <dir>] [--max_dt 0.02]
+    python3 common/eval/eval_traj.py <groundtruth_tum.txt> <estimate_tum.txt> [--out <dir>] [--max_dt 0.02]
 """
 
 import argparse

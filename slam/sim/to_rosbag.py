@@ -1,7 +1,7 @@
 """Convert a record_walk.py dataset into a ROS 2 bag with realsense2_camera topic names.
 
 Run with the system Python after `source /opt/ros/humble/setup.bash`:
-    python3 sim/to_rosbag.py data/sim/<name> [--bag data/sim/<name>/bag]
+    python3 sim/to_rosbag.py data/datasets/sim/<name> [--bag data/datasets/sim/<name>/bag]
 """
 
 import argparse

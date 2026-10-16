@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Closed-loop SLAM navigation: RTAB-Map (stereo + IMU) + ros/sim_bridge.py + a client.
-#   scripts/run_nav.sh <out_dir> "<goals x,y;x,y>" isaac [extra nav_walk.py args...]
-#   scripts/run_nav.sh <out_dir> "<goals>" replay <dataset_dir>      (bridge test without Isaac; commands are ignored)
+# Closed-loop SLAM navigation: RTAB-Map (stereo + IMU) + sim/sim_bridge.py + a client.
+#   sim/run_nav.sh <out_dir> "<goals x,y;x,y>" isaac [extra nav_walk.py args...]
+#   sim/run_nav.sh <out_dir> "<goals>" replay <dataset_dir>      (bridge test without Isaac; commands are ignored)
 # VIZ=true opens rtabmap_viz. RECORD=true records the live stream to <out>/live_bag. BRIDGE_ARGS passes controller
 # options to the bridge.
 set -euo pipefail
@@ -23,12 +23,12 @@ source /opt/ros/humble/setup.bash
 set -u
 export ROS_DOMAIN_ID=${ROS_DOMAIN_ID:-77}
 export ROS_LOCALHOST_ONLY=1
-export FASTRTPS_DEFAULT_PROFILES_FILE=${FASTRTPS_DEFAULT_PROFILES_FILE:-$REPO/ros/fastdds_large_shm.xml}
+export FASTRTPS_DEFAULT_PROFILES_FILE=${FASTRTPS_DEFAULT_PROFILES_FILE:-$REPO/common/camera/fastdds_large_shm.xml}
 
-setsid ros2 launch "$REPO/ros/slam_bag.launch.py" mode:=stereo imu:=true stereo_ns:=/camera/rect \
+setsid ros2 launch "$REPO/rtabmap/slam_bag.launch.py" mode:=stereo imu:=true stereo_ns:=/camera/rect \
     database:="$OUT/rtabmap.db" viz:="${VIZ:-false}" > "$OUT/launch.log" 2>&1 &
 LAUNCH_PID=$!
-python3 "$REPO/ros/sim_bridge.py" --out "$OUT" --goals "$GOALS" --port "$PORT" ${BRIDGE_ARGS:-} > "$OUT/bridge.log" 2>&1 &
+python3 "$REPO/sim/sim_bridge.py" --out "$OUT" --goals "$GOALS" --port "$PORT" ${BRIDGE_ARGS:-} > "$OUT/bridge.log" 2>&1 &
 BRIDGE_PID=$!
 RECORD_PID=
 if [ "${RECORD:-false}" = true ]; then
@@ -55,19 +55,19 @@ if [ "$CLIENT" = isaac ]; then
         ~/miniconda3/envs/isaacsim/bin/python "$REPO/sim/nav_walk.py" --headless --out "$OUT" --port "$PORT" "$@" \
         > "$OUT/isaac.log" 2>&1 || true
 else
-    python3 "$REPO/scripts/replay_client.py" "$1" --port "$PORT" > "$OUT/replay.log" 2>&1 || true
+    python3 "$REPO/sim/replay_client.py" "$1" --port "$PORT" > "$OUT/replay.log" 2>&1 || true
 fi
 # rclpy swallows SIGTERM; give the bridge 60 s to write nav_meta.json after the client ends, then kill it
 for _ in $(seq 60); do kill -0 "$BRIDGE_PID" 2>/dev/null || break; sleep 1; done
 kill -KILL "$BRIDGE_PID" 2>/dev/null || true
 
 if [ -s "$OUT/slam_cam_tum.txt" ]; then
-    python3 "$REPO/scripts/eval_traj.py" "$OUT/groundtruth_cam_tum.txt" "$OUT/slam_cam_tum.txt" --out "$OUT/eval" || true
+    python3 "$REPO/common/eval/eval_traj.py" "$OUT/groundtruth_cam_tum.txt" "$OUT/slam_cam_tum.txt" --out "$OUT/eval" || true
 fi
 if [ -d "$OUT/video_frames" ]; then
-    python3 "$REPO/scripts/make_nav_video.py" "$OUT" && \
+    python3 "$REPO/sim/make_nav_video.py" "$OUT" && \
         ffmpeg -loglevel error -y -i "$OUT/nav_video.mp4" -c:v libx264 -pix_fmt yuv420p -crf 23 "$OUT/nav_video_h264.mp4" && \
         mv "$OUT/nav_video_h264.mp4" "$OUT/nav_video.mp4" || true
 fi
-[ -s "$OUT/slam_cam_tum.txt" ] && python3 "$REPO/scripts/plot_nav.py" "$OUT" || true
+[ -s "$OUT/slam_cam_tum.txt" ] && python3 "$REPO/sim/plot_nav.py" "$OUT" || true
 tail -3 "$OUT/bridge.log"

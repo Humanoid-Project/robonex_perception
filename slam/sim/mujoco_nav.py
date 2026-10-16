@@ -3,14 +3,14 @@
 The policy runs on robonex-deploy's isaac_to_mujoco building blocks (ONNX adapter, action pipeline, deploy slew limiter)
 on the measured plant of the hardware judge (P4: joint friction RS02 0.14 / RS03 0.47 N*m, whole-body COM x -7 mm,
 ankle stick-slip 1.0 / 0.5 N*m, slew limiter on; joint-observation delay --obs_delay). Its velocity command comes from
-ros/goto_goal.py (GoToGoal inside NavGate, at 20 Hz) on the MuJoCo base pose, optionally degraded like SLAM, sent with
+common/nav/goto_goal.py (GoToGoal inside NavGate, at 20 Hz) on the MuJoCo base pose, optionally degraded like SLAM, sent with
 real/nav_udp.py NavSender over localhost into real/policy_nav.py NavKeyboardCommand (built on policy_to_real's own
 KeyboardCommand; its clock is the sim time, its keyboard a pipe), which arms on an 'n' key and clamps, slews and
 watchdogs the command exactly as on the robot.
 
     PYTHONPATH=<robonex-common v1.2.0 worktree>/src ../robonex-deploy/.venv/bin/python sim/mujoco_nav.py \
-        --out data/mujoco_nav/<run> --goals "4,0;4,-2;0,0"
-    python3 sim/mujoco_nav.py --plot data/mujoco_nav/<run>      (system python with matplotlib)
+        --out data/runs/sim/mujoco_nav/<run> --goals "4,0;4,-2;0,0"
+    python3 sim/mujoco_nav.py --plot data/runs/sim/mujoco_nav/<run>      (system python with matplotlib)
 Goals are x forward, y left in metres, in the MuJoCo world frame (the robot starts at the origin facing +x).
 """
 
@@ -221,7 +221,7 @@ def run(args):
         return session(path, sess_options=options, providers=providers)
 
     itm.ort.InferenceSession = single_thread
-    sys.path.insert(0, str(REPO / "ros"))
+    sys.path.insert(0, str(REPO / "common/nav"))
     sys.path.insert(0, str(REPO / "real"))
     import goto_goal
 

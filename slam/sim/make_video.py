@@ -1,6 +1,6 @@
 """Write a camera-view video (color | depth) from a record_walk.py dataset.
 
-    python3 scripts/make_video.py <dataset_dir> [--every 2] [--out <file.mp4>]
+    python3 sim/make_video.py <dataset_dir> [--every 2] [--out <file.mp4>]
 """
 
 import argparse

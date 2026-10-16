@@ -4,7 +4,7 @@
 # EXTEND_DB=<map>/rtabmap.db copies that map to <out_dir>/rtabmap.db and adds the bag as a new session.
 # LOCALIZE_DB=<map>/rtabmap.db copies that map and only localizes the bag in the copy; ROBOT=true and CAMERA_PITCH_DEG
 # as in run_d435i.sh. LOG_TOPICS=true writes /localization_pose and /info to <out_dir>/localization.csv.
-#   [RATE=0.5] [VIZ=false] [EXTEND_DB=...|LOCALIZE_DB=...] scripts/replay_d435i.sh <bag_dir> <out_dir> <color|stereo> [extra RTAB-Map args...]
+#   [RATE=0.5] [VIZ=false] [EXTEND_DB=...|LOCALIZE_DB=...] rtabmap/replay_d435i.sh <bag_dir> <out_dir> <color|stereo> [extra RTAB-Map args...]
 set -euo pipefail
 
 BAG=$(realpath "$1")
@@ -47,7 +47,7 @@ source /opt/ros/humble/setup.bash
 set -u
 export ROS_DOMAIN_ID=${ROS_DOMAIN_ID:-79}
 export ROS_LOCALHOST_ONLY=1
-export FASTRTPS_DEFAULT_PROFILES_FILE=${FASTRTPS_DEFAULT_PROFILES_FILE:-$REPO/ros/fastdds_large_shm.xml}
+export FASTRTPS_DEFAULT_PROFILES_FILE=${FASTRTPS_DEFAULT_PROFILES_FILE:-$REPO/common/camera/fastdds_large_shm.xml}
 
 if [ "$MODE" = color ]; then
     TOPICS=(/camera/color/image_raw /camera/color/camera_info
@@ -63,12 +63,12 @@ LAUNCH_ARGS=(mode:="$MODE" imu:=true sim_time:=true database:="$OUT/rtabmap.db" 
 [ -n "$LOCALIZE_DB" ] && LAUNCH_ARGS+=(localization:=true)
 [ "${ROBOT:-false}" = true ] && LAUNCH_ARGS+=(robot_frame:=true frame_id:=base_link camera_pitch_deg:="${CAMERA_PITCH_DEG:-0}")
 [ -n "$EXTRA" ] && LAUNCH_ARGS+=(args:="$EXTRA")
-setsid ros2 launch "$REPO/ros/slam_bag.launch.py" "${LAUNCH_ARGS[@]}" > "$OUT/slam.log" 2>&1 &
+setsid ros2 launch "$REPO/rtabmap/slam_bag.launch.py" "${LAUNCH_ARGS[@]}" > "$OUT/slam.log" 2>&1 &
 SLAM_PID=$!
 PLAY_PID=
 LOG_PID=
 if [ "${LOG_TOPICS:-false}" = true ]; then
-    setsid python3 "$REPO/ros/log_localization.py" "$OUT/localization.csv" > "$OUT/log_topics.log" 2>&1 &
+    setsid python3 "$REPO/rtabmap/log_localization.py" "$OUT/localization.csv" > "$OUT/log_topics.log" 2>&1 &
     LOG_PID=$!
 fi
 stop() {
@@ -90,7 +90,7 @@ stop() {
 }
 trap stop INT TERM HUP
 sleep 5
-setsid ros2 bag play "$BAG" --topics "${TOPICS[@]}" --clock --qos-profile-overrides-path "$REPO/ros/bag_qos.yaml" \
+setsid ros2 bag play "$BAG" --topics "${TOPICS[@]}" --clock --qos-profile-overrides-path "$REPO/common/camera/bag_qos.yaml" \
     --rate "${RATE:-0.5}" > "$OUT/play.log" 2>&1 &
 PLAY_PID=$!
 wait "$PLAY_PID" || true

@@ -4,7 +4,7 @@ Serves one sim/nav_walk.py client over TCP. Per frame: publish /clock, the camer
 the ground-truth pose; wait until RTAB-Map's odometry has processed that frame; compose map->odom (TF) with the
 odometry pose; run a go-to-goal controller on that SLAM pose; reply with (vx, wz).
 
-    python3 ros/sim_bridge.py --out data/nav/<name> --goals "4,0;4,-2;0,0" [--port 47800]
+    python3 sim/sim_bridge.py --out data/runs/sim/nav/<name> --goals "4,0;4,-2;0,0" [--port 47800]
 Goals are x forward, y left in metres from the start pose, in the SLAM map frame.
 """
 
@@ -30,6 +30,7 @@ from tf2_ros import Buffer, StaticTransformBroadcaster, TransformListener
 
 REPO = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO / "sim"))
+sys.path.insert(0, str(REPO / "common/nav"))
 import wire  # noqa: E402
 from goto_goal import GoToGoal  # noqa: E402
 from to_rosbag import (  # noqa: E402

@@ -1,7 +1,7 @@
 """Walk the RoboNex max model with a trained policy in Isaac Sim and record a stereo-inertial SLAM dataset.
 
 Run from anywhere with the isaacsim conda env:
-    ~/miniconda3/envs/isaacsim/bin/python sim/record_walk.py --headless --out data/sim/<name>
+    ~/miniconda3/envs/isaacsim/bin/python sim/record_walk.py --headless --out data/datasets/sim/<name>
 """
 
 import argparse

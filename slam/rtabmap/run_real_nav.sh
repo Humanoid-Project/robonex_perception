@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
 # Goal navigation on the real robot from this laptop: the D435i localizes in a copy of a saved RTAB-Map database
-# (scripts/run_d435i.sh with LOCALIZE_DB, ROBOT=true) and ros/real_nav.py sends velocity commands to real/policy_nav.py
+# (rtabmap/run_d435i.sh with LOCALIZE_DB, ROBOT=true) and common/nav/real_nav.py sends velocity commands to real/policy_nav.py
 # over UDP. Prints the policy command to run by hand; never starts it. Ctrl-C stops the nav node first (stop burst), then
 # the camera and RTAB-Map.
-#   scripts/run_real_nav.sh <out_dir> <map.db> "<goals x,y;x,y>" [--host <orin ip>] [extra real_nav.py args...]
-# Goals are in the map frame of <map.db>. MODE=color|stereo (default color, as the map was made); VIZ, RECORD and
+#   rtabmap/run_real_nav.sh <out_dir> <map.db> "<goals x,y;x,y>" [--host <orin ip>] [extra real_nav.py args...]
+# Goals are in the map frame of <map.db>. MODE=color|stereo (default color, as the map was made); VIZ, RECORD (default
+# false here: no camera bag; RECORD=true keeps one in <out_dir>/slam/bag) and
 # CAMERA_PITCH_DEG go to run_d435i.sh; PRINT_POLICY=false skips the policy command. --host defaults to 127.0.0.1 (policy on this laptop).
 set -euo pipefail
 
@@ -38,7 +39,7 @@ source /opt/ros/humble/setup.bash
 set -u
 export ROS_DOMAIN_ID=${ROS_DOMAIN_ID:-78}
 export ROS_LOCALHOST_ONLY=1
-export FASTRTPS_DEFAULT_PROFILES_FILE=${FASTRTPS_DEFAULT_PROFILES_FILE:-$REPO/ros/fastdds_large_shm.xml}
+export FASTRTPS_DEFAULT_PROFILES_FILE=${FASTRTPS_DEFAULT_PROFILES_FILE:-$REPO/common/camera/fastdds_large_shm.xml}
 
 POLICY=2026-10-15_W137s43E_v2_3_edu_strafe_iter999
 POLICY_ORIN=2026-10-15_W137s43E_v2_3_edu_strafe_c120_iter999
@@ -63,9 +64,9 @@ print_policy() {
 }
 [ "${PRINT_POLICY:-true}" = true ] && print_policy
 
-LOCALIZE_DB="$DB" ROBOT=true setsid "$REPO/scripts/run_d435i.sh" "$OUT/slam" "${MODE:-color}" > "$OUT/d435i.log" 2>&1 &
+RECORD=${RECORD:-false} LOCALIZE_DB="$DB" ROBOT=true setsid "$REPO/rtabmap/run_d435i.sh" "$OUT/slam" "${MODE:-color}" > "$OUT/d435i.log" 2>&1 &
 SLAM_PID=$!
-setsid python3 "$REPO/ros/real_nav.py" --out "$OUT/nav" --goals="$GOALS" --host "$HOST" --port "$PORT" \
+setsid python3 "$REPO/common/nav/real_nav.py" --out "$OUT/nav" --goals="$GOALS" --host "$HOST" --port "$PORT" \
     "${NAV_ARGS[@]}" > "$OUT/nav.log" 2>&1 &
 NAV_PID=$!
 echo "$SLAM_PID $NAV_PID" > "$OUT/pids"

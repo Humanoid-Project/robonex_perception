@@ -1,10 +1,10 @@
 """Closed-loop SLAM navigation in Isaac Sim: the robot walks to goals using only the pose RTAB-Map estimates.
 
-Each camera frame goes to ros/sim_bridge.py over TCP (lockstep); the bridge publishes it to RTAB-Map, waits for the
+Each camera frame goes to sim/sim_bridge.py over TCP (lockstep); the bridge publishes it to RTAB-Map, waits for the
 odometry of that frame and answers with the velocity command. Ground truth is only logged for scoring.
 
-    ~/miniconda3/envs/isaacsim/bin/python sim/nav_walk.py --headless --out data/nav/<name> --port 47800
-(scripts/run_nav.sh starts RTAB-Map, the bridge and this script together.)
+    ~/miniconda3/envs/isaacsim/bin/python sim/nav_walk.py --headless --out data/runs/sim/nav/<name> --port 47800
+(sim/run_nav.sh starts RTAB-Map, the bridge and this script together.)
 """
 
 import argparse

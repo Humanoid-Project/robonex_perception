@@ -1,7 +1,7 @@
 """Go-to-goal controller and the navigation safety gate (pure Python, no ROS).
 
-GoToGoal turns a planar pose (x, y, yaw) into a velocity command towards a list of goals; ros/sim_bridge.py (sim) and
-ros/real_nav.py (real robot) use it. NavGate wraps it with the stop gates, the command limits and a slew limit.
+GoToGoal turns a planar pose (x, y, yaw) into a velocity command towards a list of goals; sim/sim_bridge.py (sim) and
+common/nav/real_nav.py (real robot) use it. NavGate wraps it with the stop gates, the command limits and a slew limit.
 """
 
 import math

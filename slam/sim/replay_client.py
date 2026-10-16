@@ -1,6 +1,6 @@
-"""Feed a recorded sim dataset to ros/sim_bridge.py as if it were nav_walk.py (tests the bridge without Isaac).
+"""Feed a recorded sim dataset to sim/sim_bridge.py as if it were nav_walk.py (tests the bridge without Isaac).
 
-    python3 scripts/replay_client.py data/sim/<name> [--port 47800] [--every 2]
+    python3 sim/replay_client.py data/datasets/sim/<name> [--port 47800] [--every 2]
 The bridge's commands are printed but cannot move a recording.
 """
 

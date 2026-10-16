@@ -1,6 +1,6 @@
 """Make a sim dataset look more like a real D435i: rotational motion blur from the recorded gyro, sensor noise.
 
-    python3 scripts/augment.py <dataset_dir> <out_dir> [--exposure_ms 8] [--noise 3.0] [--seed 0]
+    python3 sim/augment.py <dataset_dir> <out_dir> [--exposure_ms 8] [--noise 3.0] [--seed 0]
 
 Only infra1/infra2 (and color) are changed; depth, IMU and ground truth are linked unchanged. Blur length per frame is
 fx * |omega| * exposure for the rotation about the camera's up (horizontal smear) and side (vertical smear) axes;

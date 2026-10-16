@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # MuJoCo closed-loop goal navigation with a deploy export (CPU, nice 19, one run at a time): ideal pose, SLAM-like pose,
 # watchdog (sender stops mid-run), relocalization jump. Each run writes trajectory.csv, summary.json, top_view.png.
-#   scripts/run_mujoco_nav.sh <out_root> ["<goals>"] [extra sim/mujoco_nav.py args...]
+#   sim/run_mujoco_nav.sh <out_root> ["<goals>"] [extra sim/mujoco_nav.py args...]
 # POLICY=<export>/policy.onnx (default W137s43E c120; a robonex-common 1.2.0 export runs with the v1.2.0 worktree on
 # PYTHONPATH, set here). RUNS="ideal_d0 slam_d0 ..." picks runs.
 set -euo pipefail

@@ -1,6 +1,6 @@
 """Write /localization_pose, /info matches and the map -> base frame TF of a replay to a CSV (ROS time of each message).
 
-    python3 ros/log_localization.py <out.csv> [base_frame]
+    python3 rtabmap/log_localization.py <out.csv> [base_frame]
 """
 
 import csv

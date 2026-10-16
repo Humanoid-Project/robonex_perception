@@ -1,10 +1,10 @@
 """RTAB-Map on realsense2_camera topics: a recorded bag (sim or real) or a live D435i (sim_time:=false).
 
-    ros2 launch ros/slam_bag.launch.py mode:=rgbd imu:=true database:=/abs/path/rtabmap.db
-Play the bag separately with `ros2 bag play <bag> --clock`. scripts/run_d435i.sh starts a live camera with it.
+    ros2 launch rtabmap/slam_bag.launch.py mode:=rgbd imu:=true database:=/abs/path/rtabmap.db
+Play the bag separately with `ros2 bag play <bag> --clock`. rtabmap/run_d435i.sh starts a live camera with it.
 localization:=true keeps the database and only localizes in it; extend:=true keeps the database and adds a new mapping
 session to it (linked to the old sessions where loop closures find them); robot_frame:=true adds the base_link TF of the robot
-head mount (ros/robot_tf.launch.py), and frame_id:=base_link makes RTAB-Map track base_link instead of the camera.
+head mount (common/camera/robot_tf.launch.py), and frame_id:=base_link makes RTAB-Map track base_link instead of the camera.
 """
 
 import os
@@ -95,7 +95,7 @@ def nodes(context):
     ]
     if robot_frame:
         launch.append(IncludeLaunchDescription(
-            PythonLaunchDescriptionSource(os.path.join(os.path.dirname(os.path.abspath(__file__)), "robot_tf.launch.py")),
+            PythonLaunchDescriptionSource(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "common", "camera", "robot_tf.launch.py")),
             launch_arguments={"camera_pitch_deg": LaunchConfiguration("camera_pitch_deg").perform(context),
                               "invert": str(frame_id != "base_link").lower(),
                               "sim_time": str(sim_time).lower()}.items()))

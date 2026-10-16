@@ -1,6 +1,6 @@
 """Static TF between the robot base and the D435i on the ver2-3 edu head (realsense2_camera's camera_link = infra1).
 
-    ros2 launch ros/robot_tf.launch.py camera_pitch_deg:=0 invert:=false
+    ros2 launch common/camera/robot_tf.launch.py camera_pitch_deg:=0 invert:=false
 Glass centre at base_link (57.425, 0, 367.30) mm (user, Fusion 360, 2026-10-16); camera_link is 4.3 mm behind the glass
 and 17.5 mm left of the module centre (realsense2_description _d435.urdf.xacro), as sim/robot_sim.py D435I_INFRA1_BASE.
 The camera pitches about the glass centre, positive nose down. invert:=true publishes camera_link -> base_link instead,

@@ -1,6 +1,6 @@
 """Sim3 scale of estimated TUM trajectories against ground truth (> 1: the estimate is too short).
 
-    python3 scripts/sim3_scale.py <groundtruth_tum> <estimate_tum> [<estimate_tum> ...]
+    python3 common/eval/sim3_scale.py <groundtruth_tum> <estimate_tum> [<estimate_tum> ...]
 """
 
 import sys

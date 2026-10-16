@@ -1,6 +1,6 @@
 """Compose a navigation run video: third-person view | head camera over a live top view (true path, SLAM path, goals).
 
-    python3 scripts/make_nav_video.py data/nav/<run> [--fps 25]
+    python3 sim/make_nav_video.py data/runs/sim/nav/<run> [--fps 25]
 Needs a run made with nav_walk.py --video.
 """
 

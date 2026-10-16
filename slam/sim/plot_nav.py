@@ -1,6 +1,6 @@
 """Top view of a navigation run in the start frame: true path, SLAM path, goals.
 
-    python3 scripts/plot_nav.py data/nav/<run>
+    python3 sim/plot_nav.py data/runs/sim/nav/<run>
 """
 
 import json

@@ -2,7 +2,7 @@
 mapping (grey), the robot's localized pose (blue arrow), the active goal (red star) and real_nav's status line.
 A left click on the map sets the goal (/goal_pose, map frame); clicks are ignored while zoom or pan is selected.
 
-    python3 ros/office_goal_gui.py <map_dir>
+    python3 common/nav/office_goal_gui.py <map_dir>
 """
 
 import math
@@ -118,7 +118,7 @@ def main():
         goal_mark.set_data([node.goal[0]] if node.goal else [], [node.goal[1]] if node.goal else [])
         if node.status_at is None or time.monotonic() - node.status_at > 3.0:
             title.set_text(f"no status from run_office_nav.sh on ROS_DOMAIN_ID {os.environ.get('ROS_DOMAIN_ID', '0')}"
-                           " (start it with scripts/run_office_nav.sh; same domain?)")
+                           " (start it with rtabmap/run_office_nav.sh; same domain?)")
         else:
             title.set_text(node.status[6:] if node.status.startswith("[nav] ") else node.status)
         fig.canvas.draw_idle()
