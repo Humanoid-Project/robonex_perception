@@ -330,3 +330,24 @@ def test_main_constructs_nav_keyboard_without_hardware(monkeypatch, capsys):
     assert type(keyboard) is PTR.KeyboardCommand
     assert keyboard.limits == PTR.COMMAND_LIMITS
     assert keyboard.receiver.sock.fileno() == -1
+
+
+def test_long_silence_disarms_once_the_command_is_zero(rig):
+    r = rig()
+    r.armed_after_hold()
+    r.drive(1.5, packet=(0.3, 0.0, 0.0))
+    r.notes.clear()
+    r.drive(1.9)
+    assert r.keyboard.armed
+    r.drive(0.5)
+    assert not r.keyboard.armed
+    assert any("no run packets" in note for note in r.notes)
+    r.drive(1.0, packet=(0.3, 0.0, 0.0))
+    assert list(r.command) == [0.0, 0.0, 0.0]
+
+
+def test_open_bind_needs_a_peer(capsys):
+    with pytest.raises(SystemExit):
+        policy_nav.parse_nav(["--nav-bind", "0.0.0.0"])
+    _, nav, _ = policy_nav.parse_nav(["--nav-bind", "0.0.0.0", "--nav-peer", "any"])
+    assert nav.nav_peer is None

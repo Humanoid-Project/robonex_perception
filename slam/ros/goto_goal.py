@@ -90,6 +90,8 @@ class NavGate:
         self.shutdown = False
         self.output = (0.0, 0.0, 0.0)
         self.last_now = None
+        self.pose_seen_at = None
+        self.was_localized = False
 
     def _new_pose(self, now, pose, localized):
         stamp, x, y, yaw = pose
@@ -108,11 +110,16 @@ class NavGate:
             return "shutdown"
         if pose is not None and (self.last_pose is None or pose[0] != self.last_pose[0]):
             self._new_pose(now, pose, localized)
+            self.pose_seen_at = now
         if self.require_localization and not localized:
             return "unlocalized"
+        if self.require_localization and not self.was_localized:
+            self.was_localized = True
+            self.hold_until = max(self.hold_until or now, now + self.jump_hold_s)
         if pose is None:
             return "no_pose"
-        if pose_age is None or pose_age > self.max_pose_age:
+        if (pose_age is None or not -0.1 <= pose_age <= self.max_pose_age
+                or self.pose_seen_at is None or now - self.pose_seen_at > self.max_pose_age):
             return "stale"
         if odom_lost:
             return "odom_lost"

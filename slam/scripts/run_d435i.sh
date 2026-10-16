@@ -35,7 +35,7 @@ fi
 set +u
 source /opt/ros/humble/setup.bash
 set -u
-export ROS_DOMAIN_ID=${ROS_DOMAIN_ID:-77}
+export ROS_DOMAIN_ID=${ROS_DOMAIN_ID:-78}
 export ROS_LOCALHOST_ONLY=1
 export FASTRTPS_DEFAULT_PROFILES_FILE=${FASTRTPS_DEFAULT_PROFILES_FILE:-$REPO/ros/fastdds_large_shm.xml}
 
@@ -71,8 +71,9 @@ SLAM_PID=$!
 echo "$CAMERA_PID $RECORD_PID $SLAM_PID" > "$OUT/pids"
 
 stop() {
-    trap - INT TERM
-    echo "stopping..."
+    trap - INT TERM HUP
+    set +e
+    echo "stopping..." 2>/dev/null
     [ -n "$RECORD_PID" ] && kill -INT -- "-$RECORD_PID" 2>/dev/null || true
     kill -INT -- "-$SLAM_PID" 2>/dev/null || true
     sleep 5
@@ -84,10 +85,10 @@ stop() {
     rm -f "$OUT/pids"
     rtabmap-export --poses --poses_format 10 --output_dir "$OUT" --output slam "$OUT/rtabmap.db" > "$OUT/export.log" 2>&1 || true
     rtabmap-export --cloud --max_range 6 --voxel 0.02 --output_dir "$OUT" --output map "$OUT/rtabmap.db" >> "$OUT/export.log" 2>&1 || true
-    ls "$OUT"
+    ls "$OUT" 2>/dev/null
     exit 0
 }
-trap stop INT TERM
+trap stop INT TERM HUP
 if [ -n "$LOCALIZE_DB" ]; then
     echo "localizing in $OUT/rtabmap.db (copy of $LOCALIZE_DB, $MODE). Ctrl-C to stop."
 else

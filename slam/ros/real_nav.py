@@ -12,6 +12,7 @@ import argparse
 import csv
 import json
 import math
+import os
 import pathlib
 import signal
 import sys
@@ -241,6 +242,8 @@ def main():
     rclpy.init(signal_handler_options=SignalHandlerOptions.NO)
     signal.signal(signal.SIGINT, lambda *_: stop.append(1))
     signal.signal(signal.SIGTERM, lambda *_: stop.append(1))
+    signal.signal(signal.SIGHUP, lambda *_: stop.append(1))
+    parent = os.getppid()
     node = RealNav(args, gate, sender, writer)
     print(f"[nav] {len(goals)} goals {goals} -> udp {args.host}:{args.port}; limits {gate.bounds}; "
           f"log {args.out / 'nav_log.csv'}", flush=True)
@@ -248,6 +251,9 @@ def main():
     try:
         while not stop:
             rclpy.spin_once(node, timeout_sec=0.05)
+            if os.getppid() != parent:
+                print("[nav] parent process gone; stopping", flush=True)
+                stop.append(1)
     finally:
         gate.shutdown = True
         for _ in range(args.stop_burst):

@@ -36,11 +36,12 @@ mkdir -p "$OUT"
 set +u
 source /opt/ros/humble/setup.bash
 set -u
-export ROS_DOMAIN_ID=${ROS_DOMAIN_ID:-77}
+export ROS_DOMAIN_ID=${ROS_DOMAIN_ID:-78}
 export ROS_LOCALHOST_ONLY=1
 export FASTRTPS_DEFAULT_PROFILES_FILE=${FASTRTPS_DEFAULT_PROFILES_FILE:-$REPO/ros/fastdds_large_shm.xml}
 
-POLICY=2026-10-15_W137s43E_v2_3_edu_strafe_c120_iter999
+POLICY=2026-10-15_W137s43E_v2_3_edu_strafe_iter999
+POLICY_ORIN=2026-10-15_W137s43E_v2_3_edu_strafe_c120_iter999
 echo "================ policy command (run it yourself; this script never starts it) ================"
 if [ "$HOST" = 127.0.0.1 ] || [ "$HOST" = localhost ]; then
     echo "On this laptop, in a second terminal:"
@@ -53,7 +54,7 @@ else
     echo "    $REPO/real/policy_nav.py js@$HOST:~/humanoid_project/robonex-slam/real/"
     echo "On the Orin, inside tmux:"
     echo "  cd ~/humanoid_project/robonex-deploy && .venv/bin/python ~/humanoid_project/robonex-slam/real/policy_nav.py \\"
-    echo "    --policy policies/$POLICY/policy.onnx --nav-bind 0.0.0.0 --nav-peer ${LAPTOP_IP:-<laptop ip>} \\"
+    echo "    --policy policies/$POLICY_ORIN/policy.onnx --nav-bind 0.0.0.0 --nav-peer ${LAPTOP_IP:-<laptop ip>} \\"
     echo "    --nav-port $PORT --telemetry --log"
 fi
 echo "Nav starts disarmed there: press n once the robot walks in place stably; SPACE or any drive key takes over."
@@ -73,19 +74,20 @@ alive() {
 }
 
 stop() {
-    trap - INT TERM
-    echo "stopping the nav node..."
-    kill -TERM "$NAV_PID" 2>/dev/null || true
+    trap - INT TERM HUP
+    set +e
+    kill -TERM "$NAV_PID" 2>/dev/null
+    echo "stopping the nav node..." 2>/dev/null
     for _ in $(seq 50); do alive "$NAV_PID" || break; sleep 0.2; done
-    alive "$NAV_PID" && kill -KILL "$NAV_PID" 2>/dev/null || true
-    echo "stopping camera and RTAB-Map..."
-    kill -TERM "$SLAM_PID" 2>/dev/null || true
+    alive "$NAV_PID" && kill -KILL "$NAV_PID" 2>/dev/null
+    kill -TERM "$SLAM_PID" 2>/dev/null
+    echo "stopping camera and RTAB-Map..." 2>/dev/null
     for _ in $(seq 120); do alive "$SLAM_PID" || break; sleep 1; done
     rm -f "$OUT/pids"
-    tail -2 "$OUT/nav.log"
+    tail -2 "$OUT/nav.log" 2>/dev/null
     exit 0
 }
-trap stop INT TERM
+trap stop INT TERM HUP
 echo "localizing in a copy of $DB; nav log in $OUT/nav. Ctrl-C to stop."
 wait "$NAV_PID" || true
 stop

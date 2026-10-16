@@ -260,6 +260,7 @@ def run(args):
     last_link = None
     notes = []
     armed_key_sent = False
+    rearm_key_sent = False
     nav_period = 1.0 / args.nav_hz
     next_nav = 0.0
     next_policy = 0.0
@@ -313,6 +314,9 @@ def run(args):
             if t >= args.settle_s and not armed_key_sent:
                 os.write(key_fd, b"n")
                 armed_key_sent = True
+            if drop is not None and t >= drop[1] + args.rearm_s and not rearm_key_sent:
+                os.write(key_fd, b"n")
+                rearm_key_sent = True
             clock_now[0] = t
             if schedule is not None:
                 adapter.velocity_command[:] = itm.command_at(schedule, t)
@@ -485,6 +489,7 @@ def main():
     ap.add_argument("--goals", type=str, default="4,0;4,-2;0,0", help='"x,y;x,y;..." in metres, world frame')
     ap.add_argument("--duration", type=float, default=180.0)
     ap.add_argument("--settle_s", type=float, default=3.0, help="Stand still this long, then arm nav on the robot side")
+    ap.add_argument("--rearm_s", type=float, default=1.0, help="With --drop: press n this long after packets resume (nav disarms after a long silence)")
     ap.add_argument("--tail_s", type=float, default=6.0, help="Keep simulating this long after the last goal")
     ap.add_argument("--scenario", type=str, help="Fixed command schedule T:VX,VY,WZ;... instead of nav (loop check)")
     ap.add_argument("--obs_delay", type=int, default=0, help="Joint-observation delay in policy steps (judge: 0 and 1)")

@@ -17,6 +17,7 @@ import importlib.util
 import math
 import os
 import select
+import signal
 import sys
 import termios
 import time
@@ -54,6 +55,8 @@ def nav_parser():
                         help="Only accept packets from this host (the laptop); set it whenever --nav-bind is not loopback")
     parser.add_argument("--nav-timeout", type=float, default=0.3,
                         help="Seconds without a valid packet before the nav command is zero")
+    parser.add_argument("--nav-disarm-after", type=float, default=2.0,
+                        help="Seconds of stop or no packets (command already zero) after which nav disarms; n re-arms")
     parser.add_argument("--nav-max", type=lambda text: floats(text, 3), default=(0.30, 0.10, 0.20),
                         metavar="VX,VY,WZ", help="Nav command bound per axis (m/s, m/s, rad/s), inside the trained envelope")
     parser.add_argument("--nav-accel", type=lambda text: floats(text, 2), default=(0.25, 0.5),
@@ -68,6 +71,12 @@ def parse_nav(argv):
         parser.error("--nav-port must be in 0..65535")
     if not math.isfinite(nav.nav_timeout) or not 0.0 < nav.nav_timeout <= 2.0:
         parser.error("--nav-timeout must be in (0, 2] s")
+    if not math.isfinite(nav.nav_disarm_after) or not nav.nav_timeout <= nav.nav_disarm_after <= 10.0:
+        parser.error("--nav-disarm-after must be in [--nav-timeout, 10] s")
+    if nav.nav_bind not in LOOPBACK and nav.nav_peer is None:
+        parser.error(f"--nav-bind {nav.nav_bind} needs --nav-peer <laptop ip> (or --nav-peer any to accept every host)")
+    if nav.nav_peer == "any":
+        nav.nav_peer = None
     if any(value < 0.0 for value in nav.nav_max):
         parser.error("--nav-max values must be >= 0")
     if any(value <= 0.0 for value in nav.nav_accel):
@@ -90,6 +99,7 @@ def nav_keyboard_class(base, nav, hold_seconds):
             self.link = None
             self.first_poll = None
             self.last_poll = None
+            self.idle_since = None
             self.rejected_sources = set()
 
         def start(self):
@@ -112,6 +122,7 @@ def nav_keyboard_class(base, nav, hold_seconds):
         def disarm(self, reason):
             self.armed = False
             self.link = None
+            self.idle_since = None
             return f"nav off ({reason})"
 
         def arm(self, now):
@@ -209,6 +220,12 @@ def nav_keyboard_class(base, nav, hold_seconds):
                 if note:
                     notes.append(note)
                 self.steer(command, target, dt)
+                if self.receiver.state == "run":
+                    self.idle_since = None
+                elif self.idle_since is None:
+                    self.idle_since = now
+                elif now - self.idle_since >= nav.nav_disarm_after and not any(command):
+                    notes.append(self.disarm(f"no run packets for {now - self.idle_since:.1f} s; n re-arms"))
             return "; ".join(notes) if notes else None
 
         def legend(self):
@@ -242,6 +259,10 @@ def install(module, nav):
     return module.KeyboardCommand
 
 
+def raise_interrupt(signum, frame):
+    raise KeyboardInterrupt(f"signal {signum}")
+
+
 def main(argv=None):
     argv = list(sys.argv[1:] if argv is None else argv)
     parser, nav, rest = parse_nav(argv)
@@ -249,11 +270,13 @@ def main(argv=None):
         parser.print_help()
         print()
     if nav.nav_bind not in LOOPBACK and nav.nav_peer is None:
-        print(f"Warning: --nav-bind {nav.nav_bind} without --nav-peer accepts nav packets from any host")
+        print(f"Warning: --nav-bind {nav.nav_bind} with --nav-peer any accepts nav packets from any host")
     if "--keyboard" not in rest:
         rest.append("--keyboard")
     module = load_policy_to_real(nav.deploy)
     install(module, nav)
+    signal.signal(signal.SIGHUP, raise_interrupt)
+    signal.signal(signal.SIGTERM, raise_interrupt)
     return module.main(rest)
 
 
