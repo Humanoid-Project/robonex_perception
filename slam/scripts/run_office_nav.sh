@@ -1,0 +1,49 @@
+#!/usr/bin/env bash
+# Office goal navigation with W137s43E, policy on this laptop: scripts/run_real_nav.sh with the office map and the
+# first-test limits filled in.
+#   CAMERA_PITCH_DEG=<deg> scripts/run_office_nav.sh pose
+#       localize only and print the pose at 2 Hz (to read waypoints); commands go to an unused port (15899)
+#   CAMERA_PITCH_DEG=<deg> FENCE=xmin,xmax,ymin,ymax scripts/run_office_nav.sh go "<x,y;x,y>" [extra real_nav.py args]
+# MAP (default data/real/map03/rebuilt/rtabmap.db); SPEED=first (default: 0.15 m/s, 0.15 rad/s) or normal (nav
+# defaults 0.25 m/s, limits 0.30/0.10/0.20). Output in data/real/nav/<time>_<pose|go>. Never starts the policy.
+set -euo pipefail
+
+REPO=$(dirname "$(dirname "$(realpath "$0")")")
+CMD=${1:-}
+MAP=${MAP:-$REPO/data/real/map03/rebuilt/rtabmap.db}
+if [ -z "${CAMERA_PITCH_DEG:-}" ]; then
+    echo "set CAMERA_PITCH_DEG (measured D435i pitch on the head, nose down, degrees)" >&2
+    exit 1
+fi
+export CAMERA_PITCH_DEG
+STAMP=$(date '+%Y-%m-%d_%H-%M-%S')
+
+case "$CMD" in
+    pose)
+        PRINT_POLICY=false exec "$REPO/scripts/run_real_nav.sh" "$REPO/data/real/nav/${STAMP}_pose" "$MAP" "" --port 15899 \
+            --goal_topic /office_nav/goal
+        ;;
+    go)
+        GOALS=${2:-}
+        if [ -z "$GOALS" ]; then
+            echo "give goals: scripts/run_office_nav.sh go \"x,y;x,y\"" >&2
+            exit 1
+        fi
+        if [ -z "${FENCE:-}" ]; then
+            echo "set FENCE=xmin,xmax,ymin,ymax (map frame, metres) around the walk" >&2
+            exit 1
+        fi
+        shift 2
+        case "${SPEED:-first}" in
+            first) LIMITS=(--max_cmd 0.15,0.10,0.15 --v_max 0.15 --v_min 0.08 --w_max 0.15) ;;
+            normal) LIMITS=() ;;
+            *) echo "SPEED is first or normal" >&2; exit 1 ;;
+        esac
+        exec "$REPO/scripts/run_real_nav.sh" "$REPO/data/real/nav/${STAMP}_go" "$MAP" "$GOALS" \
+            --fence="$FENCE" "${LIMITS[@]}" "$@"
+        ;;
+    *)
+        sed -n 2,8p "$0" >&2
+        exit 1
+        ;;
+esac

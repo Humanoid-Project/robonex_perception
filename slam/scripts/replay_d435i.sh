@@ -2,7 +2,9 @@
 # Rebuild a map from a run_d435i.sh bag: plays only the camera topics, the raw IMU and /tf_static with --clock, so
 # odometry, the IMU filter and RTAB-Map run again (the recorded /odom, /imu/data and /tf are not played).
 # EXTEND_DB=<map>/rtabmap.db copies that map to <out_dir>/rtabmap.db and adds the bag as a new session.
-#   [RATE=0.5] [VIZ=false] [EXTEND_DB=...] scripts/replay_d435i.sh <bag_dir> <out_dir> <color|stereo> [extra RTAB-Map args...]
+# LOCALIZE_DB=<map>/rtabmap.db copies that map and only localizes the bag in the copy; ROBOT=true and CAMERA_PITCH_DEG
+# as in run_d435i.sh. LOG_TOPICS=true writes /localization_pose and /info to <out_dir>/localization.csv.
+#   [RATE=0.5] [VIZ=false] [EXTEND_DB=...|LOCALIZE_DB=...] scripts/replay_d435i.sh <bag_dir> <out_dir> <color|stereo> [extra RTAB-Map args...]
 set -euo pipefail
 
 BAG=$(realpath "$1")
@@ -20,14 +22,25 @@ if [ -e "$OUT" ]; then
     exit 1
 fi
 EXTEND_DB=${EXTEND_DB:-}
-if [ -n "$EXTEND_DB" ] && [ ! -f "$EXTEND_DB" ]; then
-    echo "$EXTEND_DB not found" >&2
+LOCALIZE_DB=${LOCALIZE_DB:-}
+for db in "$EXTEND_DB" "$LOCALIZE_DB"; do
+    if [ -n "$db" ] && [ ! -f "$db" ]; then
+        echo "$db not found" >&2
+        exit 1
+    fi
+done
+if [ -n "$EXTEND_DB" ] && [ -n "$LOCALIZE_DB" ]; then
+    echo "EXTEND_DB and LOCALIZE_DB are exclusive" >&2
     exit 1
 fi
 mkdir -p "$OUT"
 if [ -n "$EXTEND_DB" ]; then
     cp "$EXTEND_DB" "$OUT/rtabmap.db"
     realpath "$EXTEND_DB" > "$OUT/extend_db"
+fi
+if [ -n "$LOCALIZE_DB" ]; then
+    cp "$LOCALIZE_DB" "$OUT/rtabmap.db"
+    realpath "$LOCALIZE_DB" > "$OUT/localize_db"
 fi
 set +u
 source /opt/ros/humble/setup.bash
@@ -47,21 +60,31 @@ TOPICS+=(/camera/imu /tf_static)
 
 LAUNCH_ARGS=(mode:="$MODE" imu:=true sim_time:=true database:="$OUT/rtabmap.db" viz:="${VIZ:-false}")
 [ -n "$EXTEND_DB" ] && LAUNCH_ARGS+=(extend:=true)
+[ -n "$LOCALIZE_DB" ] && LAUNCH_ARGS+=(localization:=true)
+[ "${ROBOT:-false}" = true ] && LAUNCH_ARGS+=(robot_frame:=true frame_id:=base_link camera_pitch_deg:="${CAMERA_PITCH_DEG:-0}")
 [ -n "$EXTRA" ] && LAUNCH_ARGS+=(args:="$EXTRA")
 setsid ros2 launch "$REPO/ros/slam_bag.launch.py" "${LAUNCH_ARGS[@]}" > "$OUT/slam.log" 2>&1 &
 SLAM_PID=$!
 PLAY_PID=
+LOG_PID=
+if [ "${LOG_TOPICS:-false}" = true ]; then
+    setsid python3 "$REPO/ros/log_localization.py" "$OUT/localization.csv" > "$OUT/log_topics.log" 2>&1 &
+    LOG_PID=$!
+fi
 stop() {
     trap - INT TERM HUP
     set +e
     [ -n "$PLAY_PID" ] && kill -INT -- "-$PLAY_PID" 2>/dev/null
+    [ -n "$LOG_PID" ] && kill -INT -- "-$LOG_PID" 2>/dev/null
     kill -INT -- "-$SLAM_PID" 2>/dev/null
     sleep 8
-    for pid in $SLAM_PID $PLAY_PID; do
+    for pid in $SLAM_PID $PLAY_PID $LOG_PID; do
         kill -KILL -- "-$pid" 2>/dev/null
     done
-    rtabmap-export --poses --poses_format 10 --output_dir "$OUT" --output slam "$OUT/rtabmap.db" > "$OUT/export.log" 2>&1
-    rtabmap-export --cloud --max_range 6 --voxel 0.02 --output_dir "$OUT" --output map "$OUT/rtabmap.db" >> "$OUT/export.log" 2>&1
+    if [ -z "$LOCALIZE_DB" ]; then
+        rtabmap-export --poses --poses_format 10 --output_dir "$OUT" --output slam "$OUT/rtabmap.db" > "$OUT/export.log" 2>&1
+        rtabmap-export --cloud --max_range 6 --voxel 0.02 --output_dir "$OUT" --output map "$OUT/rtabmap.db" >> "$OUT/export.log" 2>&1
+    fi
     ls "$OUT" 2>/dev/null
     exit 0
 }

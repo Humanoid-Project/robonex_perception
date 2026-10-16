@@ -5,7 +5,7 @@
 # the camera and RTAB-Map.
 #   scripts/run_real_nav.sh <out_dir> <map.db> "<goals x,y;x,y>" [--host <orin ip>] [extra real_nav.py args...]
 # Goals are in the map frame of <map.db>. MODE=color|stereo (default color, as the map was made); VIZ, RECORD and
-# CAMERA_PITCH_DEG go to run_d435i.sh. --host defaults to 127.0.0.1 (policy on this laptop).
+# CAMERA_PITCH_DEG go to run_d435i.sh; PRINT_POLICY=false skips the policy command. --host defaults to 127.0.0.1 (policy on this laptop).
 set -euo pipefail
 
 OUT=$(realpath -m "$1")
@@ -42,23 +42,26 @@ export FASTRTPS_DEFAULT_PROFILES_FILE=${FASTRTPS_DEFAULT_PROFILES_FILE:-$REPO/ro
 
 POLICY=2026-10-15_W137s43E_v2_3_edu_strafe_iter999
 POLICY_ORIN=2026-10-15_W137s43E_v2_3_edu_strafe_c120_iter999
-echo "================ policy command (run it yourself; this script never starts it) ================"
-if [ "$HOST" = 127.0.0.1 ] || [ "$HOST" = localhost ]; then
-    echo "On this laptop, in a second terminal:"
-    echo "  cd $(dirname "$REPO")/robonex-deploy && .venv/bin/python $REPO/real/policy_nav.py \\"
-    echo "    --policy policies/$POLICY/policy.onnx --nav-port $PORT --telemetry --log"
-else
-    LAPTOP_IP=$(ip -4 route get "$HOST" 2>/dev/null | sed -n 's/.* src \([0-9.]*\).*/\1/p')
-    echo "Copy real/ to the Orin once (or pull robonex-slam there):"
-    echo "  ssh js@$HOST mkdir -p ~/humanoid_project/robonex-slam/real && rsync -av $REPO/real/nav_udp.py \\"
-    echo "    $REPO/real/policy_nav.py js@$HOST:~/humanoid_project/robonex-slam/real/"
-    echo "On the Orin, inside tmux:"
-    echo "  cd ~/humanoid_project/robonex-deploy && .venv/bin/python ~/humanoid_project/robonex-slam/real/policy_nav.py \\"
-    echo "    --policy policies/$POLICY_ORIN/policy.onnx --nav-bind 0.0.0.0 --nav-peer ${LAPTOP_IP:-<laptop ip>} \\"
-    echo "    --nav-port $PORT --telemetry --log"
-fi
-echo "Nav starts disarmed there: press n once the robot walks in place stably; SPACE or any drive key takes over."
-echo "==============================================================================================="
+print_policy() {
+    echo "================ policy command (run it yourself; this script never starts it) ================"
+    if [ "$HOST" = 127.0.0.1 ] || [ "$HOST" = localhost ]; then
+        echo "On this laptop, in a second terminal:"
+        echo "  cd $(dirname "$REPO")/robonex-deploy && .venv/bin/python $REPO/real/policy_nav.py \\"
+        echo "    --policy policies/$POLICY/policy.onnx --nav-port $PORT --telemetry --log"
+    else
+        LAPTOP_IP=$(ip -4 route get "$HOST" 2>/dev/null | sed -n 's/.* src \([0-9.]*\).*/\1/p')
+        echo "Copy real/ to the Orin once (or pull robonex-slam there):"
+        echo "  ssh js@$HOST mkdir -p ~/humanoid_project/robonex-slam/real && rsync -av $REPO/real/nav_udp.py \\"
+        echo "    $REPO/real/policy_nav.py js@$HOST:~/humanoid_project/robonex-slam/real/"
+        echo "On the Orin, inside tmux:"
+        echo "  cd ~/humanoid_project/robonex-deploy && .venv/bin/python ~/humanoid_project/robonex-slam/real/policy_nav.py \\"
+        echo "    --policy policies/$POLICY_ORIN/policy.onnx --nav-bind 0.0.0.0 --nav-peer ${LAPTOP_IP:-<laptop ip>} \\"
+        echo "    --nav-port $PORT --telemetry --log"
+    fi
+    echo "Nav starts disarmed there: press n once the robot walks in place stably; SPACE or any drive key takes over."
+    echo "==============================================================================================="
+}
+[ "${PRINT_POLICY:-true}" = true ] && print_policy
 
 LOCALIZE_DB="$DB" ROBOT=true setsid "$REPO/scripts/run_d435i.sh" "$OUT/slam" "${MODE:-color}" > "$OUT/d435i.log" 2>&1 &
 SLAM_PID=$!
