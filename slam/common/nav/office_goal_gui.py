@@ -1,10 +1,13 @@
-"""Top view of the office map for a running run_office_nav.sh session: walls and furniture, the path walked while
-mapping (grey), the robot's localized pose (blue arrow), the active goal (red star) and real_nav's status line.
-A left click on the map sets the goal (/goal_pose, map frame); clicks are ignored while zoom or pan is selected.
+"""Top view of the office map for a running run_office_nav.sh session: walls and furniture, free floor (faint grey),
+the path walked while mapping (black), the robot's localized pose (blue dot and heading line), the active goal (red
+star; cleared when real_nav publishes an active goal with an empty frame_id) and real_nav's status line.
+A left click on the map sets the goal (/goal_pose, map frame); clicks are ignored while zoom or pan is selected, and
+in go mode, where real_nav takes its goals from the command line only.
 
-    python3 common/nav/office_goal_gui.py <map_dir>
+    python3 common/nav/office_goal_gui.py <map_dir> [--pose_height 1.17]
 """
 
+import argparse
 import math
 import os
 import pathlib
@@ -25,7 +28,7 @@ from std_msgs.msg import String  # noqa: E402
 from tf2_ros import Buffer, TransformListener  # noqa: E402
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
-from office_plan import plan_points  # noqa: E402
+from office_plan import HANDHELD_POSE_HEIGHT, ROBOT_POSE_HEIGHT, plan_points  # noqa: E402
 
 
 class Gui(Node):
@@ -41,7 +44,7 @@ class Gui(Node):
         self.status_at = None
 
     def _on_goal(self, msg):
-        self.goal = (msg.pose.position.x, msg.pose.position.y)
+        self.goal = (msg.pose.position.x, msg.pose.position.y) if msg.header.frame_id else None
 
     def _on_status(self, msg):
         self.status = msg.data
@@ -65,8 +68,14 @@ class Gui(Node):
 
 
 def main():
-    map_dir = pathlib.Path(sys.argv[1])
-    xy, rgb, _ = plan_points(map_dir)
+    ap = argparse.ArgumentParser()
+    ap.add_argument("map_dir", type=pathlib.Path)
+    ap.add_argument("--pose_height", type=float, default=HANDHELD_POSE_HEIGHT,
+                    help=f"height of the map's pose frame above the floor (handheld {HANDHELD_POSE_HEIGHT} m, "
+                         f"robot head camera {ROBOT_POSE_HEIGHT} m)")
+    args = ap.parse_args()
+    map_dir = args.map_dir
+    xy, rgb, free = plan_points(map_dir, args.pose_height)
     colors = np.stack([(rgb >> 16) & 255, (rgb >> 8) & 255, rgb & 255], 1) / 255.0
     path = np.loadtxt(map_dir / "slam_poses.txt")[:, 1:3]
 
@@ -75,7 +84,8 @@ def main():
     signal.signal(signal.SIGTERM, lambda *_: plt.close("all"))
     node = Gui()
     fig, ax = plt.subplots(figsize=(13, 8))
-    fig.canvas.manager.set_window_title("Office nav: click to set the goal")
+    fig.canvas.manager.set_window_title("Office nav: click to set the goal (clicks are ignored in go mode)")
+    ax.scatter(free[:, 0], free[:, 1], s=1, c="0.88", marker="s", linewidths=0)
     ax.scatter(xy[:, 0], xy[:, 1], s=1, c=colors, marker="s", linewidths=0, alpha=0.6)
     ax.plot(path[:, 0], path[:, 1], color="k", lw=1.5, label="mapping path (walked)")
     (robot_dot,) = ax.plot([], [], "o", color="tab:blue", mec="white", mew=2, ms=16, zorder=7,
