@@ -47,11 +47,12 @@ class Gates(unittest.TestCase):
         f = Feed(make())
         for _ in range(10):
             f.tick()
-        self.assertEqual(f.tick(age=0.31)[3:], ("stop", "stale"))
-        self.assertEqual(f.tick(pose=False)[3:], ("stop", "no_pose"))
+        before = f.gate.output[0]
+        self.assertEqual(f.tick(age=0.31), (0.0, 0.0, 0.0, "stop", "stale"))
+        self.assertEqual(f.tick(pose=False), (0.0, 0.0, 0.0, "stop", "no_pose"))
         out = f.tick()
         self.assertEqual(out[3:], ("run", "run"))
-        self.assertLessEqual(out[0], 0.25 * 0.05 + 1e-12)
+        self.assertLessEqual(out[0], before + 1e-12, "resumes from the output decayed at the slew rate, never above it")
 
     def test_odom_lost(self):
         f = Feed(make())

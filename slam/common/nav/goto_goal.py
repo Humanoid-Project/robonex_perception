@@ -1,7 +1,13 @@
 """Go-to-goal controller and the navigation safety gate (pure Python, no ROS).
 
 GoToGoal turns a planar pose (x, y, yaw) into a velocity command towards a list of goals; sim/sim_bridge.py (sim) and
-common/nav/real_nav.py (real robot) use it. NavGate wraps it with the stop gates, the command limits and a slew limit.
+common/nav/real_nav.py (real robot) use it: turn in place above turn_in_place_rad until the heading error is below
+exit_rad (hysteresis), turn direction latched near 180 deg, forward speed capped so the arc at w_max reaches the goal.
+NavGate wraps it with the stop gates (fence checked only outside a hold, so not on the pre-correction pose; non-finite
+pose = no_pose; no_progress stops for jump_hold_s when the pose does not move for progress_s while commanding — not
+latched, because before the operator arms the policy side, or after SPACE / a link outage, the robot also stands
+still while the laptop commands), the command limits and a slew limit
+(on a stop the packet is zero and the internal output decays at the slew rate instead of resetting).
 """
 
 import math
@@ -16,14 +22,18 @@ def wrap(angle):
 
 
 class GoToGoal:
-    def __init__(self, goals, v_max, v_min, w_max, k_v, k_w, turn_in_place_rad, tolerance_m):
+    def __init__(self, goals, v_max, v_min, w_max, k_v, k_w, turn_in_place_rad, tolerance_m,
+                 exit_rad=math.radians(25.0)):
         self.goals = goals
         self.index = 0
         self.v_max, self.v_min, self.w_max = v_max, v_min, w_max
         self.k_v, self.k_w = k_v, k_w
         self.turn_in_place_rad = turn_in_place_rad
+        self.exit_rad = min(exit_rad, turn_in_place_rad)
         self.tolerance_m = tolerance_m
         self.origin = None
+        self.turning = False
+        self.turn_sign = 0.0
         self.last = (0.0, 0.0, "done" if not goals else "idle", None, None)
 
     def set_origin(self, x, y, yaw):
@@ -40,12 +50,24 @@ class GoToGoal:
         dist = math.hypot(gx - x, gy - y)
         if dist < self.tolerance_m:
             self.index += 1
+            self.turning = False
+            self.turn_sign = 0.0
             return self(x, y, yaw) if self.index < len(self.goals) else (0.0, 0.0, "done", dist, self.index - 1)
         err = wrap(math.atan2(gy - y, gx - x) - yaw)
-        wz = max(-self.w_max, min(self.w_max, self.k_w * err))
         if abs(err) > self.turn_in_place_rad:
+            self.turning = True
+        elif abs(err) < self.exit_rad:
+            self.turning = False
+        if abs(err) > math.radians(150.0) and self.turn_sign:
+            err = self.turn_sign * abs(err)
+        self.turn_sign = math.copysign(1.0, err) if abs(err) > math.radians(5.0) else 0.0
+        wz = max(-self.w_max, min(self.w_max, self.k_w * err))
+        if self.turning:
             return 0.0, wz, "turn", dist, self.index
         vx = max(self.v_min, min(self.v_max, self.k_v * dist)) * max(0.0, math.cos(err))
+        s = math.sin(abs(err))
+        if s > 1e-3:
+            vx = min(vx, self.w_max * dist / (2.0 * s))
         return vx, wz, "drive", dist, self.index
 
     @property
@@ -76,7 +98,7 @@ def nav_bounds(nav_max):
 class NavGate:
     def __init__(self, controller, nav_max=NAV_MAX, accel=NAV_ACCEL, max_pose_age=0.3, max_jump_m=0.3,
                  max_jump_rad=math.radians(20.0), jump_hold_s=2.0, fence=None, require_localization=True,
-                 relative=False):
+                 relative=False, progress_s=4.0, progress_m=0.05, progress_rad=math.radians(3.0)):
         self.controller = controller
         self.bounds = nav_bounds(nav_max)
         self.accel = tuple(accel)
@@ -86,6 +108,10 @@ class NavGate:
         self.fence = fence
         self.require_localization = require_localization
         self.relative = relative
+        self.progress_s, self.progress_m, self.progress_rad = progress_s, progress_m, progress_rad
+        self.progress_anchor = None
+        self.stuck_until = None
+        self.stalls = 0
         self.last_pose = None
         self.hold_until = None
         self.fence_tripped = False
@@ -96,25 +122,26 @@ class NavGate:
         self.pose_seen_at = None
         self.was_localized = False
 
-    def _new_pose(self, now, pose, localized):
+    def _new_pose(self, now, pose):
         stamp, x, y, yaw = pose
         if self.last_pose is not None and stamp != self.last_pose[0]:
             _, x0, y0, yaw0 = self.last_pose
             if math.hypot(x - x0, y - y0) > self.max_jump_m or abs(wrap(yaw - yaw0)) > self.max_jump_rad:
                 self.hold_until = now + self.jump_hold_s
                 self.jumps += 1
+                self.progress_anchor = None
         self.last_pose = pose
-        if self.fence is not None and not self.fence_tripped and (localized or not self.require_localization):
-            xmin, xmax, ymin, ymax = self.fence
-            self.fence_tripped = not (xmin <= x <= xmax and ymin <= y <= ymax)
 
     def gate(self, now, pose, pose_age, odom_lost, localized):
         if self.shutdown:
             return "shutdown"
+        if pose is not None and not all(math.isfinite(v) for v in pose):
+            pose = None
         if pose is not None and (self.last_pose is None or pose[0] != self.last_pose[0]):
-            self._new_pose(now, pose, localized)
+            self._new_pose(now, pose)
             self.pose_seen_at = now
         if self.require_localization and not localized:
+            self.was_localized = False
             return "unlocalized"
         if self.require_localization and not self.was_localized:
             self.was_localized = True
@@ -126,13 +153,34 @@ class NavGate:
             return "stale"
         if odom_lost:
             return "odom_lost"
+        holding = self.hold_until is not None and now < self.hold_until
+        if self.fence is not None and not self.fence_tripped and not holding:
+            xmin, xmax, ymin, ymax = self.fence
+            _, x, y, _ = self.last_pose
+            self.fence_tripped = not (xmin <= x <= xmax and ymin <= y <= ymax)
         if self.fence_tripped:
             return "fence"
-        if self.hold_until is not None and now < self.hold_until:
+        if holding:
             return "jump_hold"
+        if self.stuck_until is not None and now < self.stuck_until:
+            return "no_progress"
         if self.controller.done:
             return "done"
         return "run"
+
+    def _progress(self, now):
+        moving = abs(self.output[0]) > 0.05 or abs(self.output[2]) > 0.08
+        _, x, y, yaw = self.last_pose
+        if not moving or self.progress_anchor is None:
+            self.progress_anchor = (now, x, y, yaw) if moving else None
+            return
+        t0, x0, y0, yaw0 = self.progress_anchor
+        if math.hypot(x - x0, y - y0) > self.progress_m or abs(wrap(yaw - yaw0)) > self.progress_rad:
+            self.progress_anchor = (now, x, y, yaw)
+        elif now - t0 > self.progress_s:
+            self.stuck_until = now + self.jump_hold_s
+            self.stalls += 1
+            self.progress_anchor = None
 
     def update(self, now, pose, pose_age, odom_lost, localized):
         gate = self.gate(now, pose, pose_age, odom_lost, localized)
@@ -146,7 +194,8 @@ class NavGate:
             if self.controller.done:
                 gate = "done"
         if gate != "run":
-            self.output = (0.0, 0.0, 0.0)
+            self.output = tuple(math.copysign(max(0.0, abs(v) - a * dt), v) for v, a in zip(self.output, self.accel))
+            self.progress_anchor = None
             return 0.0, 0.0, 0.0, "stop", gate
         out = []
         for value, previous, (lo, hi), a in zip(target, self.output, self.bounds, self.accel):
@@ -154,4 +203,5 @@ class NavGate:
             step = a * dt
             out.append(max(previous - step, min(previous + step, value)))
         self.output = tuple(out)
+        self._progress(now)
         return (*self.output, "run", gate)

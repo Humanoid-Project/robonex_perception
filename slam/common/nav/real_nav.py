@@ -32,10 +32,13 @@ REPO = pathlib.Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO / "real"))
 sys.path.insert(0, str(REPO / "common/nav"))
 from goto_goal import NAV_ACCEL, NAV_MAX, GoToGoal, NavGate  # noqa: E402
+from loc_state import LocalizationState  # noqa: E402
 from nav_udp import NavSender  # noqa: E402
 
+DIST_SINCE_LOC = "Loop/Distance_since_last_loc/m"
 COLUMNS = ["t_wall", "t_ros", "pose_stamp", "pose_age", "x", "y", "yaw_deg", "goal_index", "goal_dist", "ctrl_state",
-           "vx", "vy", "wz", "mode", "gate", "odom_lost", "localized", "jumps"]
+           "vx", "vy", "wz", "mode", "gate", "odom_lost", "localized", "jumps", "turning", "loc_cov", "loc_age",
+           "match_age", "odom_cov", "dist_since_loc_m", "mo_x", "mo_y", "mo_yaw_deg"]
 
 
 def triple(text):
@@ -65,11 +68,11 @@ class RealNav(Node):
         self.writer = writer
         self.tf_buffer = Buffer()
         self.tf_listener = TransformListener(self.tf_buffer, self)
-        self.odom_info_lost = False
-        self.odom_cov_lost = False
+        self.loc = LocalizationState(args.require_localization, args.odom_timeout)
         self.seen = {"odom_info": 0, "odom": 0, "info": 0, "info_matches": 0, "localization_pose": 0,
                      "localization_pose_good": 0}
-        self.localized = not args.require_localization
+        self.logged_events = 0
+        self.cleared_goal = False
         self.create_subscription(OdomInfo, args.odom_info_topic, self._on_odom_info, 10)
         self.create_subscription(Odometry, args.odom_topic, self._on_odom, 10)
         self.create_subscription(Info, args.info_topic, self._on_info, 10)
@@ -88,32 +91,34 @@ class RealNav(Node):
 
     def _on_odom_info(self, msg):
         self.seen["odom_info"] += 1
-        self.odom_info_lost = bool(msg.lost)
+        self.loc.on_odom_info(time.monotonic(), msg.lost)
 
     def _on_odom(self, msg):
         self.seen["odom"] += 1
-        self.odom_cov_lost = msg.pose.covariance[0] >= 9999.0
+        self.loc.on_odom(time.monotonic(), msg.pose.covariance[0])
 
     def _on_info(self, msg):
         self.seen["info"] += 1
-        matched = max(msg.loop_closure_id, msg.proximity_detection_id, msg.landmark_id)
-        if matched <= 0:
-            return
-        self.seen["info_matches"] += 1
-        self.set_localized(f"info: node {msg.ref_id} matched map node {matched}")
+        matched = max(msg.loop_closure_id, msg.proximity_detection_id, msg.landmark_id) > 0
+        self.seen["info_matches"] += int(matched)
+        dist = None
+        if DIST_SINCE_LOC in msg.stats_keys:
+            dist = float(msg.stats_values[list(msg.stats_keys).index(DIST_SINCE_LOC)])
+        self.loc.on_info(time.monotonic(), matched, dist)
 
     def _on_localization(self, msg):
         self.seen["localization_pose"] += 1
-        if msg.pose.covariance[0] >= 9999.0:
-            return
-        self.seen["localization_pose_good"] += 1
-        p = msg.pose.pose.position
-        self.set_localized(f"localization_pose covariance {msg.pose.covariance[0]:.3g} at ({p.x:.2f}, {p.y:.2f})")
+        cov = msg.pose.covariance[0]
+        self.seen["localization_pose_good"] += int(cov < 9999.0)
+        self.loc.on_localization(time.monotonic(), cov)
 
-    def set_localized(self, why):
-        if not self.localized:
-            self.get_logger().info(f"localized in the map ({why})")
-        self.localized = True
+    def log_events(self):
+        for _, value, why in self.loc.events[self.logged_events:]:
+            if value:
+                self.get_logger().info(f"localized in the map ({why})")
+            else:
+                self.get_logger().warn(f"localization revoked ({why}); stopping until relocalized")
+        self.logged_events = len(self.loc.events)
 
     def _on_goal(self, msg):
         if msg.header.frame_id != self.args.map_frame:
@@ -137,11 +142,21 @@ class RealNav(Node):
         t = tf.transform.translation
         return (stamp, t.x, t.y, yaw_of_quat(tf.transform.rotation)), age
 
+    def map_to_odom(self):
+        """The backend's correction (REP-105: map->odom jumps, odom is continuous); logged for the jump-gate design."""
+        try:
+            tf = self.tf_buffer.lookup_transform(self.args.map_frame, self.args.odom_frame, rclpy.time.Time())
+        except Exception:
+            return None
+        t = tf.transform.translation
+        return t.x, t.y, yaw_of_quat(tf.transform.rotation)
+
     def _tick(self):
         now = time.monotonic()
         pose, age = self.pose()
-        odom_lost = self.odom_info_lost or self.odom_cov_lost
-        vx, vy, wz, mode, gate = self.gate.update(now, pose, age, odom_lost, self.localized)
+        odom_lost = self.loc.update(now)
+        self.log_events()
+        vx, vy, wz, mode, gate = self.gate.update(now, pose, age, odom_lost, self.loc.localized)
         self.send(vx, vy, wz, mode)
         self.record(pose, age, vx, vy, wz, mode, gate, odom_lost)
 
@@ -171,8 +186,19 @@ class RealNav(Node):
             "yaw_deg": "" if pose is None else f"{math.degrees(pose[3]):.1f}", "goal_index": controller.index,
             "goal_dist": "" if dist is None else f"{dist:.3f}", "ctrl_state": state,
             "vx": f"{vx:.3f}", "vy": f"{vy:.3f}", "wz": f"{wz:.3f}", "mode": mode, "gate": gate,
-            "odom_lost": int(odom_lost), "localized": int(self.localized), "jumps": self.gate.jumps,
+            "odom_lost": int(odom_lost), "localized": int(self.loc.localized), "jumps": self.gate.jumps,
         }
+        loc, mono = self.loc, time.monotonic()
+        mo = self.map_to_odom()
+        self.row.update({
+            "turning": int(controller.turning), "loc_cov": "" if loc.loc_cov is None else f"{loc.loc_cov:.6g}",
+            "loc_age": "" if loc.loc_at is None else f"{mono - loc.loc_at:.2f}",
+            "match_age": "" if loc.match_at is None else f"{mono - loc.match_at:.2f}",
+            "odom_cov": "" if loc.odom_cov is None else f"{loc.odom_cov:.6g}",
+            "dist_since_loc_m": "" if loc.dist_since_loc is None else f"{loc.dist_since_loc:.3f}",
+            "mo_x": "" if mo is None else f"{mo[0]:.3f}", "mo_y": "" if mo is None else f"{mo[1]:.3f}",
+            "mo_yaw_deg": "" if mo is None else f"{math.degrees(mo[2]):.2f}",
+        })
         self.writer.writerow(self.row)
         if self.ticks % max(1, round(self.args.rate / self.args.status_hz)) == 0:
             self.status()
@@ -181,7 +207,13 @@ class RealNav(Node):
     def publish_goal(self):
         controller = self.gate.controller
         if controller.done:
+            if not self.cleared_goal:
+                msg = PoseStamped()
+                msg.header.stamp = self.get_clock().now().to_msg()
+                self.goal_pub.publish(msg)
+                self.cleared_goal = True
             return
+        self.cleared_goal = False
         gx, gy = controller.goals[controller.index]
         msg = PoseStamped()
         msg.header.frame_id = self.args.map_frame
@@ -216,6 +248,7 @@ def main():
     ap.add_argument("--status_hz", type=float, default=2.0)
     ap.add_argument("--map_frame", type=str, default="map")
     ap.add_argument("--base_frame", type=str, default="base_link")
+    ap.add_argument("--odom_frame", type=str, default="odom")
     ap.add_argument("--odom_info_topic", type=str, default="/odom_info")
     ap.add_argument("--odom_topic", type=str, default="/odom")
     ap.add_argument("--info_topic", type=str, default="/info")
@@ -223,7 +256,10 @@ def main():
     ap.add_argument("--require_localization", action=argparse.BooleanOptionalAction, default=True,
                     help="Stop until RTAB-Map has relocalized in the map: a localization_pose with covariance < 9999 "
                          "or an info loop closure / proximity / landmark match (localization_pose also comes at about "
-                         "1 Hz with covariance 9999 before that)")
+                         "1 Hz with covariance 9999 before that). Revoked again by a 9999 covariance after a good one "
+                         "(odometry reset) or by lost odometry (common/nav/loc_state.py)")
+    ap.add_argument("--odom_timeout", type=float, default=0.5,
+                    help="Odometry counts as lost when /odom (or /odom_info) is older than this, s")
     ap.add_argument("--relative", action="store_true",
                     help="Goals are x forward, y left of the robot's pose at the first localized tick, not map "
                          "coordinates (the map's yaw is arbitrary with respect to the mapping start heading)")
@@ -241,6 +277,8 @@ def main():
     ap.add_argument("--k_v", type=float, default=0.5)
     ap.add_argument("--k_w", type=float, default=1.0)
     ap.add_argument("--turn_in_place_deg", type=float, default=35.0)
+    ap.add_argument("--turn_exit_deg", type=float, default=25.0,
+                    help="Turning in place ends below this heading error (hysteresis with --turn_in_place_deg)")
     ap.add_argument("--tolerance_m", type=float, default=0.25)
     args = ap.parse_args()
     goals = [tuple(float(v) for v in part.split(",")) for part in args.goals.split(";") if part.strip()]
@@ -248,8 +286,11 @@ def main():
         ap.error("give --goals or --goal_topic")
     if any(len(g) != 2 for g in goals):
         ap.error("goals are x,y pairs")
+    if args.relative and args.goal_topic:
+        ap.error("--relative and --goal_topic do not mix: topic goals are in the map frame and would be rotated as "
+                 "robot-relative goals")
     controller = GoToGoal(goals, args.v_max, args.v_min, args.w_max, args.k_v, args.k_w,
-                          math.radians(args.turn_in_place_deg), args.tolerance_m)
+                          math.radians(args.turn_in_place_deg), args.tolerance_m, math.radians(args.turn_exit_deg))
     try:
         gate = NavGate(controller, args.max_cmd, args.accel, args.max_pose_age, args.max_jump,
                        math.radians(args.max_jump_deg), args.jump_hold, args.fence, args.require_localization,
@@ -258,7 +299,7 @@ def main():
         ap.error(str(exc))
     args.out.mkdir(parents=True, exist_ok=True)
     sender = NavSender(args.host, args.port)
-    csv_file = open(args.out / "nav_log.csv", "w", newline="")
+    csv_file = open(args.out / "nav_log.csv", "w", newline="", buffering=1)
     writer = csv.DictWriter(csv_file, fieldnames=COLUMNS)
     writer.writeheader()
 
@@ -286,7 +327,8 @@ def main():
             time.sleep(1.0 / args.rate)
         csv_file.close()
         summary = {"goals": [list(g) for g in controller.goals], "reached": controller.index,
-                   "ticks": node.ticks, "gate_ticks": node.gate_counts, "jumps": gate.jumps,
+                   "ticks": node.ticks, "gate_ticks": node.gate_counts, "jumps": gate.jumps, "stalls": gate.stalls,
+                   "localization_revocations": node.loc.revocations,
                    "send_errors": node.send_errors, "fence_tripped": gate.fence_tripped, "max_cmd": node.max_cmd, "messages_seen": node.seen,
                    "wall_time_s": time.time() - wall_start, "host": args.host, "port": args.port,
                    "args": {k: v for k, v in vars(args).items() if k not in ("out",)}}
