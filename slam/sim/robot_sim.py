@@ -34,6 +34,7 @@ FX = FY = 426.0
 CX, CY = WIDTH / 2.0, HEIGHT / 2.0
 # D435i IR stream modes; the focal length scales with the width so the field of view stays the same
 RESOLUTIONS = {"848x480": (848, 480), "1280x720": (1280, 720)}
+COMMAND_LIMITS = ((-0.2, 0.5), (-0.2, 0.2), (-0.2, 0.2))
 
 
 def set_resolution(name):
@@ -61,6 +62,16 @@ def git_head(path):
         return out.stdout.strip()
     except (OSError, subprocess.CalledProcessError):
         return None
+
+
+def clamp_schedule(schedule, limits=COMMAND_LIMITS):
+    clamped, changed = [], []
+    for start, values in schedule:
+        new = tuple(max(lo, min(hi, v)) for v, (lo, hi) in zip(values, limits))
+        if new != tuple(values):
+            changed.append((start, tuple(values), new))
+        clamped.append((start, new))
+    return clamped, changed
 
 
 def yaw_quat(deg):
@@ -218,6 +229,11 @@ class WalkSim:
 
     def imu_position(self):
         return tuple(i + o for i, o in zip(D435I_INFRA1_BASE, IMU_IN_CAMERA_LINK))
+
+    def command_limits(self):
+        cfg = self.unwrapped.command_manager.get_term("base_velocity").cfg
+        ranges = getattr(cfg, "limit_ranges", None) or cfg.ranges
+        return tuple(tuple(float(v) for v in getattr(ranges, axis)) for axis in ("lin_vel_x", "lin_vel_y", "ang_vel_z"))
 
     def set_command(self, vx, vy, wz):
         self.command[:] = self.torch.tensor((vx, vy, wz), device=self.unwrapped.device)

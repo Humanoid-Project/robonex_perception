@@ -51,7 +51,7 @@ cleanup() {
 trap cleanup EXIT
 
 if [ "$CLIENT" = isaac ]; then
-    systemd-inhibit --what=idle:sleep --mode=block --why="slam nav sim" timeout 3600 \
+    systemd-inhibit --what=idle:sleep:handle-lid-switch --mode=block --why="slam nav sim" timeout 3600 \
         ~/miniconda3/envs/isaacsim/bin/python "$REPO/sim/nav_walk.py" --headless --out "$OUT" --port "$PORT" "$@" \
         > "$OUT/isaac.log" 2>&1 || true
 else

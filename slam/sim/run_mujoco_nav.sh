@@ -33,10 +33,44 @@ declare -A ARGS=(
 )
 RUNS=${RUNS:-"ideal_d0 ideal_d1 slam_d0 slam_d1 slam_d0_s2 slam_d0_s3 watchdog_d0 sender_dead_d0 jump_d0"}
 mkdir -p "$OUT"
+INTERRUPTED=false
+CHILD=
+interrupt() {
+    INTERRUPTED=true
+    if [ -n "$CHILD" ]; then
+        kill -TERM "$CHILD" 2>/dev/null || true
+    fi
+}
+trap interrupt INT TERM
+WORST=0
 for run in $RUNS; do
     echo "== $run"
     nice -n 19 timeout 900 "$PY" "$REPO/sim/mujoco_nav.py" --out "$OUT/$run" --policy "$POLICY" --goals "$GOALS" \
-        ${ARGS[$run]} "$@" > "$OUT/$run.log" 2>&1 || true
+        ${ARGS[$run]} "$@" > "$OUT/$run.log" 2>&1 &
+    CHILD=$!
+    while :; do
+        STATUS=0
+        wait "$CHILD" || STATUS=$?
+        kill -0 "$CHILD" 2>/dev/null || break
+    done
+    CHILD=
     tail -n 4 "$OUT/$run.log"
-    python3 "$REPO/sim/mujoco_nav.py" --plot "$OUT/$run" > /dev/null || echo "plot failed: $run"
+    if $INTERRUPTED; then
+        echo "interrupted during $run; skipping the remaining runs"
+        WORST=130
+        break
+    fi
+    if [ "$STATUS" -ne 0 ]; then
+        echo "run exit status $STATUS: $run"
+        if [ "$STATUS" -gt "$WORST" ]; then
+            WORST=$STATUS
+        fi
+    fi
+    if ! python3 "$REPO/sim/mujoco_nav.py" --plot "$OUT/$run" > /dev/null; then
+        echo "plot failed: $run"
+        if [ "$WORST" -eq 0 ]; then
+            WORST=1
+        fi
+    fi
 done
+exit "$WORST"

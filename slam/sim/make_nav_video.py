@@ -6,16 +6,12 @@ Needs a run made with nav_walk.py --video.
 
 import argparse
 import json
-import math
 import pathlib
 
 import cv2
 import numpy as np
 
-
-def yaw(q):
-    x, y, z, w = q
-    return math.atan2(2 * (w * z + x * y), 1 - 2 * (y * y + z * z))
+import nav_frame
 
 
 def main():
@@ -24,21 +20,11 @@ def main():
     ap.add_argument("--fps", type=float, default=25.0)
     args = ap.parse_args()
     run = args.run.resolve()
-    meta = json.loads((run / "nav_meta.json").read_text())
+    meta, gt, gt_xy, slam, slam_xy, goals = nav_frame.load(run)
     isaac = json.loads((run / "isaac_meta.json").read_text())
     label = f"{isaac.get('policy_label') or pathlib.Path(isaac['checkpoint']).parent.name}, {pathlib.Path(isaac['model']).stem}"
-    gt = np.loadtxt(run / "groundtruth_cam_tum.txt")
-    slam = np.loadtxt(run / "slam_cam_tum.txt")
-    if meta.get("slam_origin"):
-        sx, sy, syaw = meta["slam_origin"]
-        r = np.array([[math.cos(-syaw), -math.sin(-syaw)], [math.sin(-syaw), math.cos(-syaw)]])
-        slam[:, 1:3] = (r @ (slam[:, 1:3] - (sx, sy)).T).T
-    y0 = yaw(gt[0, 4:])
-    rot = np.array([[math.cos(-y0), -math.sin(-y0)], [math.sin(-y0), math.cos(-y0)]])
-    gt_xy = (rot @ (gt[:, 1:3] - gt[0, 1:3]).T).T
-    goals = np.array(meta["goals"])
 
-    pts = np.vstack([gt_xy, slam[:, 1:3], goals])
+    pts = np.vstack([gt_xy, slam_xy, goals])
     lo, hi = pts.min(0) - 0.6, pts.max(0) + 0.6
     map_w, map_h = 480, 268
     scale = min(map_w / (hi[0] - lo[0]), map_h / (hi[1] - lo[1]))
@@ -57,7 +43,7 @@ def main():
         canvas = np.full((map_h, map_w, 3), 30, np.uint8)
         t = t_ns / 1e9
         g = gt_xy[gt[:, 0] <= t]
-        s = slam[slam[:, 0] <= t, 1:3]
+        s = slam_xy[slam[:, 0] <= t]
         for i, (gx, gy) in enumerate(goals):
             reached = any(e["goal"] == i and e["t_s"] <= t for e in meta["goal_events"])
             cv2.drawMarker(canvas, px((gx, gy)), (80, 220, 80) if reached else (255, 160, 60), cv2.MARKER_STAR, 18, 2)

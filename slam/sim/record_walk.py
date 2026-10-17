@@ -15,12 +15,13 @@ from isaaclab.app import AppLauncher
 
 import robot_sim
 
-DEFAULT_SCENARIO = "0:0,0,0;3:0.2,0,0;13:0.15,0,0.25;23:0.2,0,0;33:0.1,0,-0.25;43:0,0,0"
+DEFAULT_SCENARIO = "0:0,0,0;3:0.2,0,0;13:0.15,0,0.2;23:0.2,0,0;33:0.1,0,-0.2;43:0,0,0"
 
 parser = argparse.ArgumentParser(description="Record a simulated walking stereo-inertial dataset for visual SLAM.")
 parser.add_argument("--out", type=str, required=True)
 parser.add_argument("--scenario", type=str, default=DEFAULT_SCENARIO, metavar="T:VX,VY,WZ;...",
-                    help="Velocity command schedule in seconds; the recording ends at the last segment start + --tail_s")
+                    help="Velocity command schedule in seconds; the recording ends at the last segment start + --tail_s. "
+                         "Commands outside the task's trained command range are clamped to it")
 parser.add_argument("--tail_s", type=float, default=3.0)
 parser.add_argument("--image_every", type=int, default=1, help="Save images every N policy steps (policy rate 50 Hz)")
 robot_sim.add_args(parser)
@@ -55,6 +56,10 @@ def main():
 
     schedule = parse_scenario(args_cli.scenario)
     sim = robot_sim.WalkSim(args_cli, depth=True)
+    limits = sim.command_limits()
+    schedule, clamped = robot_sim.clamp_schedule(schedule, limits)
+    for start, old, new in clamped:
+        print(f"[slam] scenario segment at {start:g} s: {old} is outside the trained range {limits}; using {new}")
     sim.warm_up()
 
     end_s = schedule[-1][0] + args_cli.tail_s
@@ -104,6 +109,8 @@ def main():
     meta.update({
         "created": time.strftime("%Y-%m-%d %H:%M:%S %Z"),
         "scenario": args_cli.scenario,
+        "command_limits": [list(v) for v in limits],
+        "scenario_clamped": [{"t_s": start, "requested": list(old), "used": list(new)} for start, old, new in clamped],
         "fell_at_s": fell_at,
         "recorded_s": len(gt_cam) * sim.step_dt,
         "frames": len(frame_rows),
