@@ -55,8 +55,10 @@ def nav_parser():
                         help="Only accept packets from this host (the laptop); set it whenever --nav-bind is not loopback")
     parser.add_argument("--nav-timeout", type=float, default=0.3,
                         help="Seconds without a valid packet before the nav command is zero")
-    parser.add_argument("--nav-disarm-after", type=float, default=2.0,
-                        help="Seconds of stop or no packets (command already zero) after which nav disarms; n re-arms")
+    parser.add_argument("--nav-disarm-after", type=float, default=4.0,
+                        help="Seconds of stop or no packets (command already zero) after which nav disarms; n re-arms. "
+                             "Longer than the nav side's 2 s relocalization hold (two back to back = 2.25 s), so a hold "
+                             "does not disarm an armed robot")
     parser.add_argument("--nav-max", type=lambda text: floats(text, 3), default=(0.30, 0.10, 0.20),
                         metavar="VX,VY,WZ", help="Nav command bound per axis (m/s, m/s, rad/s), inside the trained envelope")
     parser.add_argument("--nav-accel", type=lambda text: floats(text, 2), default=(0.25, 0.5),
@@ -260,6 +262,8 @@ def install(module, nav):
 
 
 def raise_interrupt(signum, frame):
+    signal.signal(signal.SIGHUP, signal.SIG_IGN)
+    signal.signal(signal.SIGTERM, signal.SIG_IGN)
     raise KeyboardInterrupt(f"signal {signum}")
 
 

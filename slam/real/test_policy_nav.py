@@ -337,7 +337,7 @@ def test_long_silence_disarms_once_the_command_is_zero(rig):
     r.armed_after_hold()
     r.drive(1.5, packet=(0.3, 0.0, 0.0))
     r.notes.clear()
-    r.drive(1.9)
+    r.drive(3.9)
     assert r.keyboard.armed
     r.drive(0.5)
     assert not r.keyboard.armed
@@ -351,3 +351,24 @@ def test_open_bind_needs_a_peer(capsys):
         policy_nav.parse_nav(["--nav-bind", "0.0.0.0"])
     _, nav, _ = policy_nav.parse_nav(["--nav-bind", "0.0.0.0", "--nav-peer", "any"])
     assert nav.nav_peer is None
+
+
+def test_relocalization_hold_does_not_disarm(rig):
+    r = rig()
+    r.armed_after_hold()
+    r.drive(1.0, packet=(0.3, 0.0, 0.0))
+    for _ in range(int(round(2.25 / TICK))):
+        r.packet(0.0, 0.0, 0.0, mode="stop")
+        r.tick()
+    assert r.keyboard.armed
+    r.drive(1.0, packet=(0.3, 0.0, 0.0))
+    assert r.keyboard.armed
+
+
+def test_second_signal_cannot_cut_the_brake(monkeypatch):
+    import signal as sig
+    calls = []
+    monkeypatch.setattr(sig, "signal", lambda num, handler: calls.append((num, handler)))
+    with pytest.raises(KeyboardInterrupt):
+        policy_nav.raise_interrupt(sig.SIGTERM, None)
+    assert (sig.SIGHUP, sig.SIG_IGN) in calls and (sig.SIGTERM, sig.SIG_IGN) in calls
