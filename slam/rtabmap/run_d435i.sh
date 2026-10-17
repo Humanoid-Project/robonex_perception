@@ -7,7 +7,9 @@
 # RECORD=false skips the bag; VIZ=false skips rtabmap_viz. FULL_RECORD=true (color mode, needs RECORD) records the
 # algorithm-neutral sensor set — color + aligned depth + infra1/2 + raw depth + camera_info + IMU, IR projector OFF (so
 # the color RGB-D odometry of this run gets poorer depth) — to <out>/bag, and the SLAM outputs to <out>/bag_algo.
-# The script stops when the camera or SLAM exits, and when the camera is not up within 15 s.
+# The script stops when the camera or SLAM exits, and when the camera is not up within 15 s. Stop the script itself
+# with TERM (a background job of a non-interactive shell ignores SIGINT); it stops its child groups with INT, because a
+# TERM to the group kills rtabmap without saving the database (2026-10-18 test: INT saved, TERM did not).
 # LOCALIZE_DB=<map>/rtabmap.db copies that map to <out_dir>/rtabmap.db and localizes in the copy (the map is not changed).
 # EXTEND_DB=<map>/rtabmap.db copies that map to <out_dir>/rtabmap.db and maps a new session into the copy.
 # ROS_DOMAIN_ID is REAL_ROS_DOMAIN_ID (78), not the shell's (the `humble` alias exports 0, a sim shell 77).
@@ -110,7 +112,7 @@ done
 if ! grep -q "RealSense Node Is Up" "$OUT/camera.log" 2>/dev/null; then
     echo "camera not up within 15 s (see $OUT/camera.log); stopping" >&2
     for pid in $CAMERA_PID $RECORD_PID $ALGO_RECORD_PID; do
-        kill -TERM -- "-$pid" 2>/dev/null || true
+        kill -INT -- "-$pid" 2>/dev/null || true
     done
     sleep 3
     for pid in $CAMERA_PID $RECORD_PID $ALGO_RECORD_PID; do
@@ -136,13 +138,13 @@ stop() {
     set +e
     echo "stopping..." 2>/dev/null
     for pid in $RECORD_PID $ALGO_RECORD_PID $SLAM_PID; do
-        kill -TERM -- "-$pid" 2>/dev/null
+        kill -INT -- "-$pid" 2>/dev/null
     done
     for _ in $(seq 120); do
         group_alive "$SLAM_PID" || break
         sleep 0.5
     done
-    kill -TERM -- "-$CAMERA_PID" 2>/dev/null
+    kill -INT -- "-$CAMERA_PID" 2>/dev/null
     sleep 3
     for pid in $SLAM_PID $CAMERA_PID $RECORD_PID $ALGO_RECORD_PID; do
         kill -KILL -- "-$pid" 2>/dev/null

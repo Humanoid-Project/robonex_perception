@@ -2,8 +2,12 @@
 
     ros2 launch rtabmap/slam_bag.launch.py mode:=rgbd imu:=true database:=/abs/path/rtabmap.db
 Play the bag separately with `ros2 bag play <bag> --clock`. rtabmap/run_d435i.sh starts a live camera with it.
+mode:=rgbd pairs infra1 with the raw depth and expects a recording with the IR projector off (its dots are in infra1);
+mode:=combined runs stereo odometry on infra1/infra2 and rtabmap on color + aligned depth (a run_d435i.sh FULL_RECORD
+bag; no script starts it yet).
 localization:=true keeps the database and only localizes in it; extend:=true keeps the database and adds a new mapping
-session to it (linked to the old sessions where loop closures find them); robot_frame:=true adds the base_link TF of the robot
+session to it, kept only once a loop closure links it to the old map (Rtabmap/StartNewMapOnLoopClosure, so a session
+that never links adds no disconnected piece); robot_frame:=true adds the base_link TF of the robot
 head mount (common/camera/robot_tf.launch.py), and frame_id:=base_link makes RTAB-Map track base_link instead of the camera.
 """
 
@@ -28,8 +32,8 @@ def nodes(context):
     extend = LaunchConfiguration("extend").perform(context).lower() == "true"
     robot_frame = LaunchConfiguration("robot_frame").perform(context).lower() == "true"
     frame_id = LaunchConfiguration("frame_id").perform(context)
-    if mode not in ("rgbd", "color", "stereo"):
-        raise ValueError("mode must be rgbd, color or stereo")
+    if mode not in ("rgbd", "color", "stereo", "combined"):
+        raise ValueError("mode must be rgbd, color, stereo or combined")
     if frame_id not in ("camera_link", "base_link"):
         raise ValueError("frame_id must be camera_link or base_link")
     if frame_id == "base_link" and not robot_frame:
@@ -43,6 +47,11 @@ def nodes(context):
         "wait_imu_to_init": use_imu,
         "database_path": database,
     }
+    color_remap = [
+        ("rgb/image", "/camera/color/image_raw"),
+        ("rgb/camera_info", "/camera/color/camera_info"),
+        ("depth/image", "/camera/aligned_depth_to_color/image_raw"),
+    ]
     if mode == "rgbd":
         params["subscribe_depth"] = True
         remap = [
@@ -53,11 +62,7 @@ def nodes(context):
         odom_exe = "rgbd_odometry"
     elif mode == "color":
         params["subscribe_depth"] = True
-        remap = [
-            ("rgb/image", "/camera/color/image_raw"),
-            ("rgb/camera_info", "/camera/color/camera_info"),
-            ("depth/image", "/camera/aligned_depth_to_color/image_raw"),
-        ]
+        remap = list(color_remap)
         odom_exe = "rgbd_odometry"
     else:
         params["subscribe_stereo"] = True
@@ -71,13 +76,26 @@ def nodes(context):
         odom_exe = "stereo_odometry"
     if use_imu:
         remap.append(("imu", "/imu/data"))
-
+    slam_remap = remap
     slam_params = dict(params)
+    if mode == "combined":
+        params["subscribe_stereo"] = True
+        params["subscribe_depth"] = False
+        remap = [
+            ("left/image_rect", "/camera/infra1/image_rect_raw"),
+            ("left/camera_info", "/camera/infra1/camera_info"),
+            ("right/image_rect", "/camera/infra2/image_rect_raw"),
+            ("right/camera_info", "/camera/infra2/camera_info"),
+        ] + ([("imu", "/imu/data")] if use_imu else [])
+        odom_exe = "stereo_odometry"
+        slam_params = dict(params, subscribe_stereo=False, subscribe_depth=True)
+        slam_remap = list(color_remap) + ([("imu", "/imu/data")] if use_imu else [])
     if localization:
         slam_params["Mem/IncrementalMemory"] = "false"
         slam_params["Mem/InitWMWithAllNodes"] = "true"
     elif extend:
         slam_params["Mem/InitWMWithAllNodes"] = "true"
+        slam_params["Rtabmap/StartNewMapOnLoopClosure"] = "true"
     extra_args = extra.split() if extra else []
     slam_args = []
     i = 0
@@ -90,7 +108,7 @@ def nodes(context):
     launch = [
         Node(package="rtabmap_odom", executable=odom_exe, output="screen",
              parameters=[params], remappings=remap, arguments=extra_args),
-        Node(package="rtabmap_slam", executable="rtabmap", output="screen", parameters=[slam_params], remappings=remap,
+        Node(package="rtabmap_slam", executable="rtabmap", output="screen", parameters=[slam_params], remappings=slam_remap,
              arguments=([] if localization or extend else ["-d"]) + slam_args),
     ]
     if robot_frame:
@@ -106,14 +124,15 @@ def nodes(context):
             remappings=[("imu/data_raw", "/camera/imu")]))
     if viz:
         launch.append(Node(package="rtabmap_viz", executable="rtabmap_viz", output="screen",
-                           parameters=[params], remappings=remap))
+                           parameters=[dict(slam_params, odometry_node_name=odom_exe)], remappings=slam_remap))
     return launch
 
 
 def generate_launch_description():
     return LaunchDescription([
         DeclareLaunchArgument("mode", default_value="rgbd",
-                              description="rgbd (infra1 + depth), color (color + aligned depth) or stereo (infra1 + infra2)"),
+                              description="rgbd (infra1 + depth), color (color + aligned depth), stereo (infra1 + infra2) or "
+                                          "combined (stereo odometry, rtabmap on color + aligned depth)"),
         DeclareLaunchArgument("imu", default_value="true"),
         DeclareLaunchArgument("database", default_value="/tmp/rtabmap.db"),
         DeclareLaunchArgument("args", default_value="", description="Extra RTAB-Map parameters, e.g. --Odom/Strategy 1"),

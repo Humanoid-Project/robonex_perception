@@ -3,7 +3,8 @@
 #   [RATE=0.2] rtabmap/run_rtabmap.sh <dataset_dir> <rgbd|stereo> <true|false (imu)> [tag] [extra rtabmap args...]
 # STEREO_NS=/camera/rect uses the rectified pair that sim/to_rosbag.py writes for sim datasets.
 # RATE slows the bag so odometry processes every frame (it drops frames at 1.0 on this laptop).
-# BAG plays another bag (e.g. a nav run's live_bag) and PLAY_TOPICS limits the topics played from it.
+# BAG plays another bag (e.g. a nav run's live_bag) and PLAY_TOPICS limits the topics played from it (--clock is added
+# unless /clock is one of them). Ctrl-C stops the launch and the player and exports nothing.
 # Output in data/runs/sim/rtabmap/<dataset name>_<tag> (the dataset folder is left unchanged).
 set -euo pipefail
 
@@ -37,14 +38,30 @@ LAUNCH_ARGS=(mode:="$MODE" imu:="$IMU" database:="$OUT/rtabmap.db")
 setsid ros2 launch "$REPO/rtabmap/slam_bag.launch.py" "${LAUNCH_ARGS[@]}" > "$OUT/launch.log" 2>&1 &
 LAUNCH_PID=$!
 echo "$LAUNCH_PID" > "$OUT/launch.pid"
+PLAY_PID=
+stop_all() {
+    set +e
+    [ -n "$PLAY_PID" ] && kill -INT -- "-$PLAY_PID" 2>/dev/null
+    kill -INT -- "-$LAUNCH_PID" 2>/dev/null
+    for _ in $(seq 120); do
+        kill -0 -- "-$LAUNCH_PID" 2>/dev/null || break
+        sleep 0.5
+    done
+    kill -KILL -- "-$LAUNCH_PID" 2>/dev/null
+    [ -n "$PLAY_PID" ] && kill -KILL -- "-$PLAY_PID" 2>/dev/null
+    rm -f "$OUT/launch.pid"
+}
+trap 'trap - INT TERM HUP; stop_all; echo "interrupted; nothing exported" >&2; exit 130' INT TERM HUP
+CLOCK=(--clock)
+case " ${PLAY_TOPICS:-} " in *" /clock "*) CLOCK=() ;; esac
 sleep 5
-ros2 bag play "$BAG" ${PLAY_TOPICS:+--topics $PLAY_TOPICS} $([ -z "${PLAY_TOPICS:-}" ] && echo --clock) --qos-profile-overrides-path "$REPO/common/camera/bag_qos.yaml" --rate "${RATE:-1.0}" > "$OUT/play.log" 2>&1
+setsid ros2 bag play "$BAG" ${PLAY_TOPICS:+--topics $PLAY_TOPICS} "${CLOCK[@]}" --qos-profile-overrides-path "$REPO/common/camera/bag_qos.yaml" --rate "${RATE:-1.0}" > "$OUT/play.log" 2>&1 &
+PLAY_PID=$!
+wait "$PLAY_PID" || true
+PLAY_PID=
 sleep 5
-kill -TERM -- "-$LAUNCH_PID"
-wait "$LAUNCH_PID" || true
-sleep 3
-kill -KILL -- "-$LAUNCH_PID" 2>/dev/null || true
-rm -f "$OUT/launch.pid"
+trap - INT TERM HUP
+stop_all
 
 rtabmap-export --poses --poses_format 10 --output_dir "$OUT" --output slam "$OUT/rtabmap.db" > "$OUT/export.log" 2>&1
 rtabmap-export --poses --poses_format 10 --opt 3 --output_dir "$OUT" --output odom "$OUT/rtabmap.db" >> "$OUT/export.log" 2>&1

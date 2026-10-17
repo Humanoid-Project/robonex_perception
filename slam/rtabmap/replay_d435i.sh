@@ -68,7 +68,9 @@ SLAM_PID=$!
 PLAY_PID=
 LOG_PID=
 if [ "${LOG_TOPICS:-false}" = true ]; then
-    setsid python3 "$REPO/rtabmap/log_localization.py" "$OUT/localization.csv" > "$OUT/log_topics.log" 2>&1 &
+    BASE=camera_link
+    [ "${ROBOT:-false}" = true ] && BASE=base_link
+    setsid python3 "$REPO/rtabmap/log_localization.py" "$OUT/localization.csv" "$BASE" > "$OUT/log_topics.log" 2>&1 &
     LOG_PID=$!
 fi
 stop() {
@@ -77,11 +79,16 @@ stop() {
     [ -n "$PLAY_PID" ] && kill -INT -- "-$PLAY_PID" 2>/dev/null
     [ -n "$LOG_PID" ] && kill -INT -- "-$LOG_PID" 2>/dev/null
     kill -INT -- "-$SLAM_PID" 2>/dev/null
-    sleep 8
+    for _ in $(seq 120); do
+        kill -0 -- "-$SLAM_PID" 2>/dev/null || break
+        sleep 0.5
+    done
     for pid in $SLAM_PID $PLAY_PID $LOG_PID; do
         kill -KILL -- "-$pid" 2>/dev/null
     done
-    if [ -z "$LOCALIZE_DB" ]; then
+    if ! grep -q "Saving database/long-term memory...done" "$OUT/slam.log" 2>/dev/null; then
+        echo "rtabmap did not log a finished database save; export skipped ($OUT/rtabmap.db may be incomplete)" | tee "$OUT/export.log"
+    elif [ -z "$LOCALIZE_DB" ]; then
         rtabmap-export --poses --poses_format 10 --output_dir "$OUT" --output slam "$OUT/rtabmap.db" > "$OUT/export.log" 2>&1
         rtabmap-export --cloud --max_range 6 --voxel 0.02 --output_dir "$OUT" --output map "$OUT/rtabmap.db" >> "$OUT/export.log" 2>&1
     fi
