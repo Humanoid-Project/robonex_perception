@@ -25,7 +25,7 @@ export ROS_DOMAIN_ID=${ROS_DOMAIN_ID:-77}
 export ROS_LOCALHOST_ONLY=1
 export FASTRTPS_DEFAULT_PROFILES_FILE=${FASTRTPS_DEFAULT_PROFILES_FILE:-$REPO/common/camera/fastdds_large_shm.xml}
 
-setsid ros2 launch "$REPO/rtabmap/slam_bag.launch.py" mode:=stereo imu:=true stereo_ns:=/camera/rect \
+setsid ros2 launch "$REPO/rtabmap/slam_bag.launch.py" mode:=stereo imu:=true stereo_ns:=/camera/rect sigterm_timeout:=60 \
     database:="$OUT/rtabmap.db" viz:="${VIZ:-false}" > "$OUT/launch.log" 2>&1 &
 LAUNCH_PID=$!
 python3 "$REPO/sim/sim_bridge.py" --out "$OUT" --goals "$GOALS" --port "$PORT" ${BRIDGE_ARGS:-} > "$OUT/bridge.log" 2>&1 &

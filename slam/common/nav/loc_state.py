@@ -56,7 +56,7 @@ class LocalizationState:
             self._lost(now, "odom_info lost", fresh=True)
 
     def _lost(self, now, why, fresh=False):
-        if fresh and self.localized and self.require_localization:
+        if fresh and self.ever_good and self.require_localization:
             self.need_fresh = True
         self._set(False, now, why)
 

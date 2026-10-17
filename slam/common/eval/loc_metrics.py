@@ -56,7 +56,10 @@ def read_loc_csv(rows, delta):
     t_good = poses[good, 0] if len(poses) else np.zeros(0)
     t_fix = float(t_good[0]) if len(t_good) else None
     intervals = [(g, min(g + delta, t_end)) for g in t_good]
-    return t_min, t_end, t_fix, intervals, poses.reshape(-1, 4), None
+    keep = good.copy()
+    if good.any() and np.argmax(good) > 0:
+        keep[np.argmax(good) - 1] = True
+    return t_min, t_end, t_fix, intervals, poses[keep].reshape(-1, 4) if len(poses) else poses.reshape(-1, 4), None
 
 
 def covered(intervals, lo, hi):

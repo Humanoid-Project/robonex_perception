@@ -101,5 +101,8 @@ stop() {
 }
 trap stop INT TERM HUP
 echo "localizing in a copy of $DB; nav log in $OUT/nav. Ctrl-C to stop."
-wait "$NAV_PID" || true
+while alive "$NAV_PID" && alive "$SLAM_PID"; do
+    wait -n "$NAV_PID" "$SLAM_PID" 2>/dev/null || true
+done
+alive "$SLAM_PID" || echo "camera / RTAB-Map stopped (see $OUT/d435i.log); stopping nav" >&2
 stop

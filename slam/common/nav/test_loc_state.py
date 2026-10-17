@@ -64,6 +64,22 @@ class Revocable(unittest.TestCase):
         s.on_info(0.4, True)
         self.assertTrue(s.localized)
 
+    def test_loss_after_a_silence_revocation_still_needs_the_reset(self):
+        # Review F1: silence revokes first, then the odometry comes back lost; a good covariance computed before the
+        # reset must not relocalize.
+        s = LocalizationState(odom_timeout=0.5)
+        healthy(s, 0.0)
+        s.on_localization(0.0, GOOD)
+        self.assertTrue(s.update(0.6))
+        self.assertFalse(s.localized)
+        s.on_odom(0.7, LOST)
+        s.on_localization(0.8, GOOD)
+        self.assertFalse(s.localized)
+        s.on_localization(1.8, LOST)
+        healthy(s, 1.9)
+        s.on_localization(2.8, GOOD)
+        self.assertTrue(s.localized)
+
     def test_silence_is_lost_and_revokes_without_the_reset_condition(self):
         s = LocalizationState(odom_timeout=0.5)
         healthy(s, 0.0)

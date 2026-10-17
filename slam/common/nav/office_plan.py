@@ -1,7 +1,7 @@
 """Top view of a map's walls, furniture and free floor (common/nav/office_goal_gui.py), one point per 5 cm cell, from
 <map_dir>/map_cloud.ply and <map_dir>/slam_poses.txt. Heights are measured from the local floor under the nearest
 trajectory pose (floor = pose z - pose_height, the height of the exported pose frame above the floor: handheld camera
-1.17 m, robot head camera 1.31 m), because a map is not level (the office map's floor falls by about 0.8 m over 16 m).
+1.17 m; a robot map tracks base_link, 0.942 m above the floor), because a map is not level (the office map's floor falls by about 0.8 m over 16 m).
 Walls: points 0.15-1.6 m above the local floor on vertical surfaces (|normal z| < 0.5). Free: points within 0.10 m of
 the local floor on horizontal surfaces (|normal z| > 0.9) whose cell holds no wall point.
 
@@ -16,7 +16,7 @@ import numpy as np
 PLY_FIELDS = [("x", "<f4"), ("y", "<f4"), ("z", "<f4"), ("r", "u1"), ("g", "u1"), ("b", "u1"),
               ("nx", "<f4"), ("ny", "<f4"), ("nz", "<f4"), ("c", "<f4")]
 HANDHELD_POSE_HEIGHT = 1.17
-ROBOT_POSE_HEIGHT = 1.31
+ROBOT_POSE_HEIGHT = 0.942
 CELL = 0.05
 FLOOR_CELL = 0.25
 
@@ -72,7 +72,7 @@ def main():
     ap.add_argument("out", type=pathlib.Path)
     ap.add_argument("--pose_height", type=float, default=HANDHELD_POSE_HEIGHT,
                     help=f"height of the exported pose frame above the floor (handheld {HANDHELD_POSE_HEIGHT} m, "
-                         f"robot head camera {ROBOT_POSE_HEIGHT} m)")
+                         f"robot map, base_link {ROBOT_POSE_HEIGHT} m)")
     args = ap.parse_args()
     import matplotlib
     matplotlib.use("Agg")

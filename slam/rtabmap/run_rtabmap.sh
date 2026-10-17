@@ -32,7 +32,7 @@ export FASTRTPS_DEFAULT_PROFILES_FILE=${FASTRTPS_DEFAULT_PROFILES_FILE:-$REPO/co
 BAG=${BAG:-$DATASET/bag}
 [ -d "$BAG" ] || python3 "$REPO/sim/to_rosbag.py" "$DATASET"
 
-LAUNCH_ARGS=(mode:="$MODE" imu:="$IMU" database:="$OUT/rtabmap.db")
+LAUNCH_ARGS=(mode:="$MODE" imu:="$IMU" database:="$OUT/rtabmap.db" sigterm_timeout:=60)
 [ -n "$EXTRA" ] && LAUNCH_ARGS+=(args:="$EXTRA")
 [ -n "${STEREO_NS:-}" ] && LAUNCH_ARGS+=(stereo_ns:="$STEREO_NS")
 setsid ros2 launch "$REPO/rtabmap/slam_bag.launch.py" "${LAUNCH_ARGS[@]}" > "$OUT/launch.log" 2>&1 &

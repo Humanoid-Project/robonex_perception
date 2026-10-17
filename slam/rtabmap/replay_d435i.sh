@@ -45,7 +45,11 @@ fi
 set +u
 source /opt/ros/humble/setup.bash
 set -u
-export ROS_DOMAIN_ID=${ROS_DOMAIN_ID:-79}
+export ROS_DOMAIN_ID=${REPLAY_ROS_DOMAIN_ID:-79}
+if [ "$ROS_DOMAIN_ID" = "${REAL_ROS_DOMAIN_ID:-78}" ]; then
+    echo "REPLAY_ROS_DOMAIN_ID must differ from the live domain ${REAL_ROS_DOMAIN_ID:-78}" >&2
+    exit 1
+fi
 export ROS_LOCALHOST_ONLY=1
 export FASTRTPS_DEFAULT_PROFILES_FILE=${FASTRTPS_DEFAULT_PROFILES_FILE:-$REPO/common/camera/fastdds_large_shm.xml}
 
@@ -58,7 +62,7 @@ else
 fi
 TOPICS+=(/camera/imu /tf_static)
 
-LAUNCH_ARGS=(mode:="$MODE" imu:=true sim_time:=true database:="$OUT/rtabmap.db" viz:="${VIZ:-false}")
+LAUNCH_ARGS=(mode:="$MODE" imu:=true sim_time:=true database:="$OUT/rtabmap.db" viz:="${VIZ:-false}" sigterm_timeout:=60)
 [ -n "$EXTEND_DB" ] && LAUNCH_ARGS+=(extend:=true)
 [ -n "$LOCALIZE_DB" ] && LAUNCH_ARGS+=(localization:=true)
 [ "${ROBOT:-false}" = true ] && LAUNCH_ARGS+=(robot_frame:=true frame_id:=base_link camera_pitch_deg:="${CAMERA_PITCH_DEG:-0}")

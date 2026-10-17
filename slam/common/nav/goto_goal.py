@@ -5,8 +5,9 @@ common/nav/real_nav.py (real robot) use it: turn in place above turn_in_place_ra
 exit_rad (hysteresis), turn direction latched near 180 deg, forward speed capped so the arc at w_max reaches the goal.
 NavGate wraps it with the stop gates (fence checked only outside a hold, so not on the pre-correction pose; non-finite
 pose = no_pose; no_progress stops for jump_hold_s when the pose does not move for progress_s while commanding — not
-latched, because before the operator arms the policy side, or after SPACE / a link outage, the robot also stands
-still while the laptop commands), the command limits and a slew limit
+latched at first, because before the operator arms the policy side, or after SPACE / a link outage, the robot also
+stands still while the laptop commands; it latches after 3 stalls in a row once the robot has moved, or 10 before it
+ever moved, so a frozen pose with fresh stamps cannot keep the robot walking blind), the command limits and a slew limit
 (on a stop the packet is zero and the internal output decays at the slew rate instead of resetting).
 """
 
@@ -79,6 +80,8 @@ class GoToGoal:
 
     def replace_goal(self, x, y):
         self.goals = list(self.goals[:self.index]) + [(float(x), float(y))]
+        self.turning = False
+        self.turn_sign = 0.0
 
     def command(self, x, y, yaw):
         self.last = self(x, y, yaw)
@@ -112,6 +115,9 @@ class NavGate:
         self.progress_anchor = None
         self.stuck_until = None
         self.stalls = 0
+        self.stall_streak = 0
+        self.progressed = False
+        self.max_stall_streak = (3, 10)
         self.last_pose = None
         self.hold_until = None
         self.fence_tripped = False
@@ -162,6 +168,8 @@ class NavGate:
             return "fence"
         if holding:
             return "jump_hold"
+        if self.stall_streak >= self.max_stall_streak[0 if self.progressed else 1]:
+            return "no_progress"
         if self.stuck_until is not None and now < self.stuck_until:
             return "no_progress"
         if self.controller.done:
@@ -177,9 +185,12 @@ class NavGate:
         t0, x0, y0, yaw0 = self.progress_anchor
         if math.hypot(x - x0, y - y0) > self.progress_m or abs(wrap(yaw - yaw0)) > self.progress_rad:
             self.progress_anchor = (now, x, y, yaw)
+            self.stall_streak = 0
+            self.progressed = True
         elif now - t0 > self.progress_s:
             self.stuck_until = now + self.jump_hold_s
             self.stalls += 1
+            self.stall_streak += 1
             self.progress_anchor = None
 
     def update(self, now, pose, pose_age, odom_lost, localized):

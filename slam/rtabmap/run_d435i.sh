@@ -105,30 +105,7 @@ if [ "${RECORD:-true}" = true ]; then
         RECORD_PID=$!
     fi
 fi
-for _ in $(seq 30); do
-    grep -q "RealSense Node Is Up" "$OUT/camera.log" 2>/dev/null && break
-    sleep 0.5
-done
-if ! grep -q "RealSense Node Is Up" "$OUT/camera.log" 2>/dev/null; then
-    echo "camera not up within 15 s (see $OUT/camera.log); stopping" >&2
-    for pid in $CAMERA_PID $RECORD_PID $ALGO_RECORD_PID; do
-        kill -INT -- "-$pid" 2>/dev/null || true
-    done
-    sleep 3
-    for pid in $CAMERA_PID $RECORD_PID $ALGO_RECORD_PID; do
-        kill -KILL -- "-$pid" 2>/dev/null || true
-    done
-    exit 1
-fi
-LAUNCH_ARGS=(mode:="$MODE" imu:=true sim_time:=false database:="$OUT/rtabmap.db" viz:="${VIZ:-true}")
-[ -n "$LOCALIZE_DB" ] && LAUNCH_ARGS+=(localization:=true)
-[ -n "$EXTEND_DB" ] && LAUNCH_ARGS+=(extend:=true)
-[ "${ROBOT:-false}" = true ] && LAUNCH_ARGS+=(robot_frame:=true frame_id:=base_link camera_pitch_deg:="${CAMERA_PITCH_DEG:-0}")
-[ -n "$EXTRA" ] && LAUNCH_ARGS+=(args:="$EXTRA")
-setsid ros2 launch "$REPO/rtabmap/slam_bag.launch.py" "${LAUNCH_ARGS[@]}" > "$OUT/slam.log" 2>&1 &
-SLAM_PID=$!
-echo "$CAMERA_PID $RECORD_PID $SLAM_PID $ALGO_RECORD_PID" > "$OUT/pids"
-
+SLAM_PID=
 group_alive() {
     kill -0 -- "-$1" 2>/dev/null
 }
@@ -160,6 +137,31 @@ stop() {
     exit 0
 }
 trap stop INT TERM HUP
+for _ in $(seq 30); do
+    grep -q "RealSense Node Is Up" "$OUT/camera.log" 2>/dev/null && break
+    sleep 0.5
+done
+if ! grep -q "RealSense Node Is Up" "$OUT/camera.log" 2>/dev/null; then
+    trap - INT TERM HUP
+    echo "camera not up within 15 s (see $OUT/camera.log); stopping" >&2
+    for pid in $CAMERA_PID $RECORD_PID $ALGO_RECORD_PID; do
+        kill -INT -- "-$pid" 2>/dev/null || true
+    done
+    sleep 3
+    for pid in $CAMERA_PID $RECORD_PID $ALGO_RECORD_PID; do
+        kill -KILL -- "-$pid" 2>/dev/null || true
+    done
+    exit 1
+fi
+LAUNCH_ARGS=(mode:="$MODE" imu:=true sim_time:=false database:="$OUT/rtabmap.db" viz:="${VIZ:-true}" sigterm_timeout:=60)
+[ -n "$LOCALIZE_DB" ] && LAUNCH_ARGS+=(localization:=true)
+[ -n "$EXTEND_DB" ] && LAUNCH_ARGS+=(extend:=true)
+[ "${ROBOT:-false}" = true ] && LAUNCH_ARGS+=(robot_frame:=true frame_id:=base_link camera_pitch_deg:="${CAMERA_PITCH_DEG:-0}")
+[ -n "$EXTRA" ] && LAUNCH_ARGS+=(args:="$EXTRA")
+setsid ros2 launch "$REPO/rtabmap/slam_bag.launch.py" "${LAUNCH_ARGS[@]}" > "$OUT/slam.log" 2>&1 &
+SLAM_PID=$!
+echo "$CAMERA_PID $RECORD_PID $SLAM_PID $ALGO_RECORD_PID" > "$OUT/pids"
+
 if [ -n "$LOCALIZE_DB" ]; then
     echo "localizing in $OUT/rtabmap.db (copy of $LOCALIZE_DB, $MODE). Ctrl-C to stop."
 else

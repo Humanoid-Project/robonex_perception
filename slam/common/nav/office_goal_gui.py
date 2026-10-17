@@ -72,7 +72,7 @@ def main():
     ap.add_argument("map_dir", type=pathlib.Path)
     ap.add_argument("--pose_height", type=float, default=HANDHELD_POSE_HEIGHT,
                     help=f"height of the map's pose frame above the floor (handheld {HANDHELD_POSE_HEIGHT} m, "
-                         f"robot head camera {ROBOT_POSE_HEIGHT} m)")
+                         f"robot map, base_link {ROBOT_POSE_HEIGHT} m)")
     args = ap.parse_args()
     map_dir = args.map_dir
     xy, rgb, free = plan_points(map_dir, args.pose_height)

@@ -144,3 +144,37 @@ def test_close_goal_at_50_deg_no_orbit():
     vx, _, wz = c.command(0.0, 0.0, math.radians(20.0))
     err = 0.87 - math.radians(20.0)
     assert vx <= 0.15 * 0.6 / (2 * math.sin(err)) + 1e-9
+
+
+def test_frozen_pose_latches_after_three_stalls_once_moved():
+    f = Feed(NavGate(ctrl([(50.0, 0.0)])))
+    f.tick(localized=False)
+    f.settle()
+    x = 0.0
+    for _ in range(40):
+        x += 0.1 * 0.05
+        f.tick(x)
+    gates = [f.tick(x)[4] for _ in range(20 * 40)]
+    assert f.gate.stalls == 3
+    assert gates[-200:] == ["no_progress"] * 200
+
+
+def test_unarmed_start_gets_a_minute_before_the_latch():
+    f = Feed(NavGate(ctrl([(50.0, 0.0)])))
+    f.tick(localized=False)
+    f.settle()
+    for _ in range(20 * 40):
+        f.tick()
+    assert f.gate.stall_streak < 10
+    x, gates = 0.0, []
+    for _ in range(20 * 5):
+        x += 0.1 * 0.05
+        gates.append(f.tick(x)[4])
+    assert gates[-20:].count("run") == 20
+
+
+def test_replace_goal_resets_the_turn_state():
+    c = ctrl([(10.0, 0.0)])
+    c.command(0.0, 0.0, math.radians(-17.0))
+    c.replace_goal(-10.0, -1.0)
+    assert c.turn_sign == 0.0 and not c.turning
