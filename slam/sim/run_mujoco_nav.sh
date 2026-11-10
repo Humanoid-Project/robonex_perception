@@ -14,7 +14,7 @@ ROOT=$(dirname "$REPO")
 PY=$ROOT/robonex-deploy/.venv/bin/python
 POLICY=${POLICY:-$ROOT/robonex-deploy/policies/2026-10-15_W137s43E_v2_3_edu_strafe_c120_iter999/policy.onnx}
 COMMON=$(python3 -c "import json,sys; print(json.load(open(sys.argv[1]))['common_commit'])" "$(dirname "$POLICY")/policy_manifest.json")
-V120=$ROOT/etc/worktrees/robonex-common-v1.2.0/src
+V120=${HUMANOID_WORKTREES:-$ROOT/worktrees}/robonex-common-v1.2.0/src
 if [ "$(git -C "$V120" rev-parse HEAD 2>/dev/null)" = "$COMMON" ]; then
     export PYTHONPATH=$V120${PYTHONPATH:+:$PYTHONPATH}
 fi
