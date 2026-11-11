@@ -1,5 +1,6 @@
 """RealSense D435i + YOLO: per-person hardhat / safety vest check."""
 import argparse
+import sys
 import time
 from pathlib import Path
 from collections import defaultdict, deque
@@ -8,6 +9,9 @@ import cv2
 import numpy as np
 import pyrealsense2 as rs
 from ultralytics import YOLO
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+from mjpeg_stream import MjpegServer
 
 HARDHAT, VEST = "Hardhat", "Safety Vest"
 # Fractions of person box height where each item must sit (top, bottom).
@@ -54,7 +58,15 @@ def main():
     ap.add_argument("--min-dist", type=float, default=0.5, help="m")
     ap.add_argument("--max-dist", type=float, default=5.0, help="m")
     ap.add_argument("--smooth", type=int, default=15, help="frames for majority vote")
+    ap.add_argument("--stream", type=int, default=0, help="serve the annotated view as MJPEG on this port")
+    ap.add_argument("--stream-fps", type=float, default=15.0)
+    ap.add_argument("--no-window", action="store_true", help="no local cv2 window (headless, e.g. over ssh)")
     args = ap.parse_args()
+
+    stream = None
+    if args.stream:
+        stream = MjpegServer(args.stream, width=640, quality=75, fps=args.stream_fps, title="PPE check")
+        print(f"streaming on http://0.0.0.0:{args.stream}/", flush=True)
 
     # The PPE model barely emits its "Person" class, so a COCO model finds/tracks people.
     model = YOLO(args.model)
@@ -117,12 +129,20 @@ def main():
                 print("\n".join(lines), end="\n\n", flush=True)
                 last_print = now
 
-            cv2.imshow("PPE check (q: quit)", img)
-            if cv2.waitKey(1) & 0xFF == ord("q"):
-                break
+            if stream is not None:
+                stream.publish(img, now)
+            if not args.no_window:
+                cv2.imshow("PPE check (q: quit)", img)
+                if cv2.waitKey(1) & 0xFF == ord("q"):
+                    break
+    except KeyboardInterrupt:
+        pass
     finally:
         pipe.stop()
-        cv2.destroyAllWindows()
+        if stream is not None:
+            stream.close()
+        if not args.no_window:
+            cv2.destroyAllWindows()
 
 
 if __name__ == "__main__":

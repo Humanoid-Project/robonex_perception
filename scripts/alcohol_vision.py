@@ -8,6 +8,8 @@ from pathlib import Path
 import cv2
 import numpy as np
 
+from mjpeg_stream import MjpegServer
+
 REF_BAC = 0.071
 
 STUDY = {
@@ -145,30 +147,76 @@ def apply_effects(frame, fx, t, mask_cache):
     return img
 
 
-def put_label(img, lines, origin=(16, 34)):
-    x, y = origin
-    for text in lines:
-        cv2.putText(img, text, (x, y), cv2.FONT_HERSHEY_SIMPLEX, 0.8, (0, 0, 0), 4, cv2.LINE_AA)
-        cv2.putText(img, text, (x, y), cv2.FONT_HERSHEY_SIMPLEX, 0.8, (255, 255, 255), 2, cv2.LINE_AA)
-        y += 32
+class DizzyEffect:
+    def __init__(self, w, h):
+        self.w, self.h = w, h
+        self.cx, self.cy = w / 2.0, h / 2.0
+        ys, xs = np.indices((h, w), dtype=np.float32)
+        self.px0 = xs - self.cx
+        self.py0 = ys - self.cy
+        self.row = np.arange(h, dtype=np.float32)[:, None]
+        self.col = np.arange(w, dtype=np.float32)[None, :]
+        r2 = (self.px0 / self.cx) ** 2 + (self.py0 / self.cy) ** 2
+        self.vig = np.clip(1.0 - 0.55 * r2, 0.0, 1.0).astype(np.float32)
+        self.vig_cache = {}
+        self.prev = None
+
+    def reset(self):
+        self.prev = None
+
+    def vignette(self, kc):
+        key = round(kc, 2)
+        if key not in self.vig_cache:
+            v = 1.0 - (1.0 - self.vig) * key
+            self.vig_cache = {key: cv2.merge([(v * 255.0).astype(np.uint8)] * 3)}
+        return self.vig_cache[key]
+
+    def apply(self, frame, t, k):
+        if k <= 1e-3:
+            self.prev = None
+            return frame
+        w, h = self.w, self.h
+        kc = min(k, 1.0)
+        s = min(w, h) / 480.0
+
+        amp = 12.0 * k * s
+        dx = amp * np.sin(2 * np.pi * self.row / (180 * s) + t * 2.1) \
+            + 0.5 * amp * np.sin(2 * np.pi * self.row / (70 * s) - t * 3.3)
+        dy = amp * np.cos(2 * np.pi * self.col / (220 * s) + t * 1.7) \
+            + 0.5 * amp * np.sin(2 * np.pi * self.col / (90 * s) + t * 2.9)
+
+        ang = np.deg2rad(4.0 * k * np.sin(t * 0.9))
+        zoom = 1.0 + 0.05 * k * (1.0 + np.sin(t * 1.3))
+        ox = 15.0 * k * s * np.sin(t * 0.7)
+        oy = 10.0 * k * s * np.sin(t * 1.1 + 1.0)
+        ca, sa = np.cos(ang), np.sin(ang)
+        px = self.px0 - ox
+        py = self.py0 - oy
+        map_x = ((ca * px + sa * py) / zoom + self.cx + dx).astype(np.float32)
+        map_y = ((-sa * px + ca * py) / zoom + self.cy + dy).astype(np.float32)
+        out = cv2.remap(frame, map_x, map_y, cv2.INTER_LINEAR, borderMode=cv2.BORDER_REFLECT)
+
+        shift = 9.0 * k * s * (0.6 + 0.4 * np.sin(t * 1.9))
+        m = np.float32([[1, 0, shift], [0, 1, 0.3 * shift]])
+        ghost = cv2.warpAffine(out, m, (w, h), borderMode=cv2.BORDER_REFLECT)
+        out = cv2.addWeighted(out, 1 - 0.35 * kc, ghost, 0.35 * kc, 0)
+
+        if self.prev is not None and self.prev.shape == out.shape:
+            a = 0.5 * kc
+            out = cv2.addWeighted(out, 1 - a, self.prev, a, 0)
+        self.prev = out.copy()
+
+        ksz = int(k * (0.5 + 0.5 * np.sin(t * 1.5)) * 6 * s) * 2 + 1
+        if ksz > 1:
+            out = cv2.GaussianBlur(out, (ksz, ksz), 0)
+
+        return cv2.multiply(out, self.vignette(kc), scale=1.0 / 255.0)
 
 
-def compose(normal, drunk, fx, gain, view, show_info):
-    left = normal.copy()
-    right = drunk.copy()
-    put_label(left, ["NORMAL  BAC 0.00%"])
-    lines = [f"DRUNK  BAC {fx.bac:.2f}%"]
-    if show_info:
-        lines += [
-            f"blur {fx.blur_sigma:.2f}px  contrast x{fx.contrast:.2f}",
-            f"glare {fx.veil:.3f}  halo {fx.halo:.2f}",
-            f"field x{fx.field_ratio:.2f}  delay {fx.delay_s * 1000:.0f}ms",
-            f"gain x{gain:.1f}",
-        ]
-    put_label(right, lines)
+def compose(normal, drunk, view):
     if view == "drunk":
-        return right
-    return np.hstack([left, right])
+        return drunk
+    return np.hstack([normal, drunk])
 
 
 class RealSenseSource:
@@ -206,6 +254,14 @@ class FileSource:
             self.cap.release()
 
 
+CONTROLS = """<p>BAC: <a href="/set?bac=0">0</a><a href="/set?bac=0.03">0.03</a><a href="/set?bac=0.05">0.05</a>
+<a href="/set?bac=0.08">0.08</a><a href="/set?bac=0.10">0.10</a><a href="/set?bac=0.15">0.15</a></p>
+<p>dizzy: <a href="/set?dizzy=0">off</a><a href="/set?dizzy=0.4">0.4</a><a href="/set?dizzy=0.7">0.7</a>
+<a href="/set?dizzy=1.0">1.0</a><a href="/set?dizzy=1.5">1.5</a><a href="/set?ramp=1">ramp restart</a></p>
+<p>gain: <a href="/set?gain=1">1</a><a href="/set?gain=2">2</a><a href="/set?gain=4">4</a>
+view: <a href="/set?view=side">side</a><a href="/set?view=drunk">drunk</a></p>"""
+
+
 def print_sources():
     for key, (before, after, src) in STUDY.items():
         print(f"{key:22s} {before:>7} -> {after:<7} at BAC ~{REF_BAC:.3f}%  {src}")
@@ -225,8 +281,13 @@ def main():
     ap.add_argument("--record", type=str, default=None)
     ap.add_argument("--duration", type=float, default=0.0)
     ap.add_argument("--no-window", action="store_true")
-    ap.add_argument("--no-info", action="store_true")
     ap.add_argument("--sources", action="store_true")
+    ap.add_argument("--dizzy", type=float, default=0.0)
+    ap.add_argument("--dizzy-ramp", type=float, default=0.0)
+    ap.add_argument("--stream", type=int, default=0)
+    ap.add_argument("--stream-width", type=int, default=1280)
+    ap.add_argument("--stream-quality", type=int, default=70)
+    ap.add_argument("--stream-fps", type=float, default=20.0)
     args = ap.parse_args()
 
     if args.sources:
@@ -235,13 +296,22 @@ def main():
 
     src = FileSource(args.input) if args.input else RealSenseSource(args.width, args.height, args.fps)
     out_dir = Path(__file__).resolve().parent.parent / "captures"
-    bac, gain, view, show_info = args.bac, args.gain, args.view, not args.no_info
+    bac, gain, view = args.bac, args.gain, args.view
     delay = DelayLine()
     mask_cache = {}
     writer = None
     recording = args.record is not None
     record_path = args.record
+    stream = None
+    if args.stream:
+        stream = MjpegServer(args.stream, args.stream_width, args.stream_quality, args.stream_fps,
+                              title="alcohol vision", controls=CONTROLS)
+        print(f"streaming on http://0.0.0.0:{args.stream}/")
+    dizzy_k = args.dizzy
+    dizzy_on = dizzy_k > 0.0
+    dizzy = None
     t0 = time.monotonic()
+    ramp_t0 = t0
     shown = 0
 
     try:
@@ -251,10 +321,40 @@ def main():
                 break
             now = time.monotonic()
             h, w = frame.shape[:2]
+            while stream is not None and not stream.commands.empty():
+                cmd = stream.commands.get()
+                try:
+                    if "bac" in cmd:
+                        bac = min(max(float(cmd["bac"]), 0.0), 0.30)
+                    if "gain" in cmd:
+                        gain = min(max(float(cmd["gain"]), 0.5), 10.0)
+                    if "dizzy" in cmd:
+                        dizzy_k = min(max(float(cmd["dizzy"]), 0.0), 2.0)
+                        dizzy_on = dizzy_k > 0.0
+                        ramp_t0 = now
+                        if dizzy is not None:
+                            dizzy.reset()
+                    if "ramp" in cmd:
+                        ramp_t0 = now
+                        if dizzy is not None:
+                            dizzy.reset()
+                    if cmd.get("view") in ("side", "drunk"):
+                        view = cmd["view"]
+                except ValueError:
+                    pass
             fx = effects_for(bac, gain, w)
             delayed = delay.push_and_get(frame, now, fx.delay_s)
             drunk = apply_effects(delayed, fx, now - t0, mask_cache)
-            canvas = compose(frame, drunk, fx, gain, view, show_info)
+            dk = 0.0
+            if dizzy_on:
+                dk = dizzy_k * min(1.0, (now - ramp_t0) / args.dizzy_ramp) if args.dizzy_ramp > 0 else dizzy_k
+                if dizzy is None or (dizzy.w, dizzy.h) != (w, h):
+                    dizzy = DizzyEffect(w, h)
+                drunk = dizzy.apply(drunk, now - t0, dk)
+            canvas = compose(frame, drunk, view)
+
+            if stream is not None:
+                stream.publish(canvas, now)
 
             if recording:
                 if writer is None or writer.get("shape") != canvas.shape:
@@ -288,10 +388,23 @@ def main():
                     gain = min(gain + 0.5, 10.0)
                 elif key == ord("["):
                     gain = max(gain - 0.5, 0.5)
+                elif key == ord("d"):
+                    dizzy_on = not dizzy_on
+                    if dizzy_on and dizzy_k <= 0.0:
+                        dizzy_k = 0.7
+                    ramp_t0 = now
+                    if dizzy is not None:
+                        dizzy.reset()
+                elif key == ord("."):
+                    dizzy_k = round(min(dizzy_k + 0.1, 2.0), 2)
+                elif key == ord(","):
+                    dizzy_k = round(max(dizzy_k - 0.1, 0.0), 2)
+                elif key == ord("z"):
+                    ramp_t0 = now
+                    if dizzy is not None:
+                        dizzy.reset()
                 elif key == ord("v"):
                     view = "drunk" if view == "side" else "side"
-                elif key == ord("i"):
-                    show_info = not show_info
                 elif key == ord("s"):
                     out_dir.mkdir(exist_ok=True)
                     p = out_dir / time.strftime(f"alcohol_bac{bac:.2f}_%Y%m%d_%H%M%S.png")
@@ -312,7 +425,10 @@ def main():
             writer["w"].release()
             print(f"saved {record_path}")
         src.close()
-        cv2.destroyAllWindows()
+        if stream is not None:
+            stream.close()
+        if not args.no_window:
+            cv2.destroyAllWindows()
         elapsed = time.monotonic() - t0
         if elapsed > 0:
             print(f"{shown} frames, {shown / elapsed:.1f} fps")
