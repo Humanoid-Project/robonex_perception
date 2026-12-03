@@ -15,9 +15,13 @@ pip install -r vision/requirements.txt
 
 <br>
 
-## Folders
+## Structure
 
-| Folder | Description | README |
-| --- | --- | :---: |
-| `vision` | D435i camera tools and demos: frame capture, alcohol vision effect, PPE detection, MJPEG stream, head controller | [📖](vision/) |
-| `slam` | Visual SLAM with the D435i: RTAB-Map mapping and localization, trajectory evaluation, goal navigation, Isaac / MuJoCo sims | [📖](slam/) |
+```text
+robonex_perception/
+├── README.md
+├── vision/                 # D435i tools and demos: frame capture, alcohol vision, MJPEG stream, head controller
+│   └── ppe_detection/      # hardhat / safety vest check per person (own venv, see its README)
+└── slam/                   # RTAB-Map mapping and localization, trajectory eval, goal navigation, Isaac / MuJoCo sims
+    └── data -> department library (hardware/slam), not in git
+```
