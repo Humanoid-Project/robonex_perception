@@ -30,7 +30,7 @@ import tempfile
 import time
 
 REPO = pathlib.Path(__file__).resolve().parents[1]
-ROOT = REPO.parent
+ROOT = REPO.parent.parent
 DEPLOY = ROOT / "robonex-deploy"
 POLICY = DEPLOY / "policies/2026-10-15_W137s43E_v2_3_edu_strafe_c120_iter999/policy.onnx"
 COMMON_V120 = pathlib.Path(os.environ.get("HUMANOID_WORKTREES", ROOT / "worktrees")) / "robonex-common-v1.2.0/src"

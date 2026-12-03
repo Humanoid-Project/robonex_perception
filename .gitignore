@@ -2,3 +2,5 @@
 __pycache__/
 captures/
 *.pt
+/slam/data
+/.venv.old/

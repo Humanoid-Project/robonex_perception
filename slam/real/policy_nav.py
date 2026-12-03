@@ -28,7 +28,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from nav_udp import DEFAULT_PORT, NavReceiver
 
 REPO = Path(__file__).resolve().parents[1]
-DEFAULT_DEPLOY = REPO.parent / "robonex-deploy"
+DEFAULT_DEPLOY = REPO.parent.parent / "robonex-deploy"
 POLICY_TO_REAL = Path("scripts") / "policy_test" / "policy_to_real.py"
 MAX_DT = 0.1
 LOOPBACK = ("127.0.0.1", "localhost")

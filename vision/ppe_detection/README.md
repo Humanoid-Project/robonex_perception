@@ -16,7 +16,7 @@ person 1 (2.1m) : 안전모 OK  안전복 NO
 
 ## Setup
 ```bash
-cd scripts/ppe_detection
+cd vision/ppe_detection
 python3 -m venv .venv
 .venv/bin/pip install torch torchvision --index-url https://download.pytorch.org/whl/cu128
 .venv/bin/pip install -r requirements.txt

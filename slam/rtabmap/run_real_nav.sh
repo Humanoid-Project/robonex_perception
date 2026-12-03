@@ -54,11 +54,11 @@ print_policy() {
         echo "    --policy policies/$POLICY/policy.onnx --nav-port $PORT${NAV_MAX:+ --nav-max $NAV_MAX} --telemetry --log"
     else
         LAPTOP_IP=$(ip -4 route get "$HOST" 2>/dev/null | sed -n 's/.* src \([0-9.]*\).*/\1/p')
-        echo "Copy real/ to the Orin once (or pull robonex-slam there):"
-        echo "  ssh js@$HOST mkdir -p ~/humanoid_project/robonex-slam/real && rsync -av $REPO/real/nav_udp.py \\"
-        echo "    $REPO/real/policy_nav.py js@$HOST:~/humanoid_project/robonex-slam/real/"
+        echo "Copy real/ to the Orin once (or pull robonex_perception there):"
+        echo "  ssh js@$HOST mkdir -p ~/humanoid_project/robonex_perception/slam/real && rsync -av $REPO/real/nav_udp.py \\"
+        echo "    $REPO/real/policy_nav.py js@$HOST:~/humanoid_project/robonex_perception/slam/real/"
         echo "On the Orin, inside tmux:"
-        echo "  cd ~/humanoid_project/robonex-deploy && .venv/bin/python ~/humanoid_project/robonex-slam/real/policy_nav.py \\"
+        echo "  cd ~/humanoid_project/robonex-deploy && .venv/bin/python ~/humanoid_project/robonex_perception/slam/real/policy_nav.py \\"
         echo "    --policy policies/$POLICY_ORIN/policy.onnx --nav-bind 0.0.0.0 --nav-peer ${LAPTOP_IP:-<laptop ip>} \\"
         echo "    --nav-port $PORT${NAV_MAX:+ --nav-max $NAV_MAX} --telemetry --log"
     fi

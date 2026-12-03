@@ -9,7 +9,7 @@ import pathlib
 import subprocess
 import sys
 
-PROJECT = pathlib.Path(__file__).resolve().parents[2]
+PROJECT = pathlib.Path(__file__).resolve().parents[3]
 WALKING = PROJECT / "robonex-walking"
 W137_CHECKPOINT = WALKING / "logs/rsl_rl/robonex_walking_v2_edu/2026-10-15_03-23-06_W137s43_v2_3_edu_strafe_s43/model_999.pt"
 ASSET_ROOT = "https://omniverse-content-production.s3-us-west-2.amazonaws.com/Assets/Isaac/5.1/Isaac"
@@ -334,5 +334,5 @@ class WalkSim:
             "time_origin": "t = 1.0 s at the start of recording",
             "action": self.action_effective,
             "commits": {"robonex-walking": git_head(WALKING), "robonex-description": git_head(PROJECT / "robonex-description"),
-                        "robonex-slam": git_head(PROJECT / "robonex-slam")},
+                        "robonex_perception": git_head(PROJECT / "robonex_perception")},
         }
