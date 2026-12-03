@@ -20,7 +20,7 @@ pip install -r vision/requirements.txt
 ```text
 robonex_perception/
 ├── README.md
-├── vision/                 # D435i tools and demos: frame capture, alcohol vision, MJPEG stream, head controller
+├── vision/                 # D435i tools: frame capture, MJPEG stream (used by ppe_detection)
 │   └── ppe_detection/      # hardhat / safety vest check per person (own venv, see its README)
 └── slam/                   # RTAB-Map mapping and localization, trajectory eval, goal navigation, Isaac / MuJoCo sims
     └── data -> department library (hardware/slam), not in git
