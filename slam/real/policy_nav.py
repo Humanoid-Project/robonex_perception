@@ -5,7 +5,7 @@ so the preflight, ramp-in, safety stops, telemetry and brake are its own. The ke
 command and turns nav off, any w/s/q/e/a/d key turns nav off and drives as before, n turns nav on (from the current
 command, after the ramp-in hold). Nav starts off. While on, the received command (real/nav_udp.py) is clamped to the
 trained envelope and to --nav-max, slew-limited by --nav-accel, and a stop packet or no valid packet for --nav-timeout
-means zero. Every other argument goes to isaac2real.py; --keyboard is added when missing.
+means zero. Every other argument goes to isaac2real.py except --keyboard (the nav source already reads the keys).
 
     <deploy>/.venv/bin/python real/policy_nav.py --policy <export>/policy.onnx [isaac2real options]
         [--nav-bind 0.0.0.0 --nav-peer <laptop ip>] [--nav-port 15800] [--nav-timeout 0.3]
@@ -279,8 +279,7 @@ def main(argv=None):
         print()
     if nav.nav_bind not in LOOPBACK and nav.nav_peer is None:
         print(f"Warning: --nav-bind {nav.nav_bind} with --nav-peer any accepts nav packets from any host")
-    if "--keyboard" not in rest:
-        rest.append("--keyboard")
+    rest = [arg for arg in rest if arg != "--keyboard"]
     module = load_isaac2real(nav.deploy)
     if not has_command_source(module):
         raise SystemExit(f"{nav.deploy / ISAAC2REAL} has no command_source hook in main(); update robonex_rl_lab")

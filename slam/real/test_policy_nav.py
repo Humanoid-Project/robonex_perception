@@ -295,8 +295,8 @@ def test_main_passes_nav_class_through_command_source(monkeypatch):
         return 7
 
     monkeypatch.setattr(policy_nav, "load_isaac2real", lambda deploy: fake_isaac2real(main))
-    assert policy_nav.main(["--policy", "x.onnx", "--nav-port", "0", "--telemetry"]) == 7
-    assert seen["argv"] == ["--policy", "x.onnx", "--telemetry", "--keyboard"]
+    assert policy_nav.main(["--policy", "x.onnx", "--nav-port", "0", "--keyboard", "--telemetry"]) == 7
+    assert seen["argv"] == ["--policy", "x.onnx", "--telemetry"]
     keyboard = seen["keyboard"]
     assert type(keyboard).__name__ == "NavKeyboardCommand"
     assert isinstance(keyboard, BASE)
