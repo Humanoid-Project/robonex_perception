@@ -8,6 +8,8 @@
 # false here: no camera bag; RECORD=true keeps one in <out_dir>/slam/bag) and
 # CAMERA_PITCH_DEG go to run_d435i.sh; PRINT_POLICY=false skips the policy command, PRINT_ONLY=true prints it and exits;
 # REAL_ROS_DOMAIN_ID (78) is the ROS domain, whatever the shell exports. NAV_MAX=vx,vy,wz adds --nav-max to the printed policy command. --host defaults to 127.0.0.1 (policy on this laptop).
+# POLICY=<export folder name> under robonex_rl_lab/deploy/policies (the same name on the laptop and the Orin) is required
+# for the printed policy command.
 set -euo pipefail
 
 OUT=$(realpath -m "$1")
@@ -44,13 +46,16 @@ export ROS_DOMAIN_ID=${REAL_ROS_DOMAIN_ID:-78}
 export ROS_LOCALHOST_ONLY=1
 export FASTRTPS_DEFAULT_PROFILES_FILE=${FASTRTPS_DEFAULT_PROFILES_FILE:-$REPO/common/camera/fastdds_large_shm.xml}
 
-POLICY=2026-10-15_W137s43E_v2_3_edu_strafe_iter999
-POLICY_ORIN=2026-10-15_W137s43E_v2_3_edu_strafe_c120_iter999
+if [ "${PRINT_POLICY:-true}" = true ] && [ -z "${POLICY:-}" ]; then
+    rmdir "$OUT" 2>/dev/null
+    echo "POLICY=<export folder name under robonex_rl_lab/deploy/policies> is required (or PRINT_POLICY=false)" >&2
+    exit 1
+fi
 print_policy() {
     echo "================ policy command (run it yourself; this script never starts it) ================"
     if [ "$HOST" = 127.0.0.1 ] || [ "$HOST" = localhost ]; then
         echo "On this laptop, in a second terminal:"
-        echo "  cd $(dirname "$REPO")/robonex-deploy && .venv/bin/python $REPO/real/policy_nav.py \\"
+        echo "  cd $(dirname "$(dirname "$REPO")")/robonex_rl_lab/deploy && .venv/bin/python $REPO/real/policy_nav.py \\"
         echo "    --policy policies/$POLICY/policy.onnx --nav-port $PORT${NAV_MAX:+ --nav-max $NAV_MAX} --telemetry --log"
     else
         LAPTOP_IP=$(ip -4 route get "$HOST" 2>/dev/null | sed -n 's/.* src \([0-9.]*\).*/\1/p')
@@ -58,8 +63,8 @@ print_policy() {
         echo "  ssh js@$HOST mkdir -p ~/humanoid_project/robonex_perception/slam/real && rsync -av $REPO/real/nav_udp.py \\"
         echo "    $REPO/real/policy_nav.py js@$HOST:~/humanoid_project/robonex_perception/slam/real/"
         echo "On the Orin, inside tmux:"
-        echo "  cd ~/humanoid_project/robonex-deploy && .venv/bin/python ~/humanoid_project/robonex_perception/slam/real/policy_nav.py \\"
-        echo "    --policy policies/$POLICY_ORIN/policy.onnx --nav-bind 0.0.0.0 --nav-peer ${LAPTOP_IP:-<laptop ip>} \\"
+        echo "  cd ~/humanoid_project/robonex_rl_lab/deploy && .venv/bin/python ~/humanoid_project/robonex_perception/slam/real/policy_nav.py \\"
+        echo "    --policy policies/$POLICY/policy.onnx --nav-bind 0.0.0.0 --nav-peer ${LAPTOP_IP:-<laptop ip>} \\"
         echo "    --nav-port $PORT${NAV_MAX:+ --nav-max $NAV_MAX} --telemetry --log"
     fi
     echo "Nav starts disarmed there: press n once the robot walks in place stably and the nav status here shows 'run';"

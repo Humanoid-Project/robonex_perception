@@ -15,10 +15,9 @@ import policy_nav
 from nav_udp import NavSender
 
 pytest.importorskip("onnxruntime")
-PTR = policy_nav.load_policy_to_real(policy_nav.DEFAULT_DEPLOY)
+PTR = policy_nav.load_isaac2real(policy_nav.DEFAULT_DEPLOY)
 BASE = PTR.KeyboardCommand
 HOLD = PTR.SETTINGS.ramp_seconds + PTR.SETTINGS.command_hold_seconds
-POLICY = policy_nav.DEFAULT_DEPLOY / "policies" / "2026-10-15_W137s43E_v2_3_edu_strafe_c120_iter999" / "policy.onnx"
 TICK = 0.02
 
 
@@ -273,63 +272,43 @@ def test_parse_nav_strips_only_nav_arguments():
         policy_nav.parse_nav(["--nav-accel", "0,0.5"])
 
 
-def test_parent_looks_keyboard_up_at_call_time():
-    import inspect
-    source = inspect.getsource(PTR.run_deploy)
-    assert "keyboard = KeyboardCommand(COMMAND_LIMITS)" in source
-    assert "KeyboardCommand" not in PTR.run_deploy.__code__.co_varnames
-    assert "KeyboardCommand" in PTR.run_deploy.__code__.co_names
+def fake_isaac2real(main):
+    return SimpleNamespace(KeyboardCommand=BASE, COMMAND_LIMITS=PTR.COMMAND_LIMITS, SETTINGS=PTR.SETTINGS, main=main)
 
 
-@pytest.mark.skipif(not POLICY.is_file(), reason="W137s43E c120 export not on this machine")
-def test_main_constructs_nav_keyboard_without_hardware(monkeypatch, capsys):
-    created = []
+def test_main_refuses_without_command_source_hook(monkeypatch):
     calls = []
-    real_class = policy_nav.nav_keyboard_class
+    monkeypatch.setattr(policy_nav, "load_isaac2real", lambda deploy: fake_isaac2real(lambda argv=None: calls.append(argv)))
+    with pytest.raises(SystemExit, match="command_source"):
+        policy_nav.main(["--policy", "x.onnx", "--nav-port", "0"])
+    assert calls == []
 
-    def recording_class(base, nav, hold_seconds):
-        cls = real_class(base, nav, hold_seconds)
-        init = cls.__init__
 
-        def recording_init(self, limits):
-            init(self, limits)
-            created.append(self)
+def test_main_passes_nav_class_through_command_source(monkeypatch):
+    seen = {}
 
-        cls.__init__ = recording_init
-        return cls
+    def main(argv=None, command_source=None):
+        seen["argv"] = list(argv)
+        keyboard = command_source(PTR.COMMAND_LIMITS)
+        seen["keyboard"] = keyboard
+        keyboard.stop()
+        return 7
 
-    def no_hardware(*args, **kwargs):
-        calls.append("open_hardware")
-        raise RuntimeError("test: open_hardware reached, no CAN opened")
-
-    class FakeImu:
-        def __init__(self, settings, notes):
-            pass
-
-        def stop(self):
-            calls.append("imu.stop")
-
-    monkeypatch.setattr(PTR, "KeyboardCommand", BASE)
-    monkeypatch.setattr(PTR, "verify_common_source", lambda contract: None)
-    monkeypatch.setattr(PTR, "require_robot_model", lambda name: None)
-    monkeypatch.setattr(PTR, "ImuSource", FakeImu)
-    monkeypatch.setattr(PTR, "open_hardware", no_hardware)
-    monkeypatch.setattr(PTR, "stop_idle_motors", lambda *a, **k: pytest.fail("stop_idle_motors reached"))
-    monkeypatch.setattr(PTR, "brake_and_stop", lambda *a, **k: calls.append("brake_and_stop") or {})
-    monkeypatch.setattr(policy_nav, "load_policy_to_real", lambda deploy: PTR)
-    monkeypatch.setattr(policy_nav, "nav_keyboard_class", recording_class)
-
-    assert policy_nav.main(["--policy", str(POLICY), "--nav-port", "0"]) == 1
-    out = capsys.readouterr().out
-    assert "test: open_hardware reached" in out
-    assert calls == ["open_hardware", "brake_and_stop", "imu.stop"]
-    assert len(created) == 1
-    keyboard = created[0]
+    monkeypatch.setattr(policy_nav, "load_isaac2real", lambda deploy: fake_isaac2real(main))
+    assert policy_nav.main(["--policy", "x.onnx", "--nav-port", "0", "--telemetry"]) == 7
+    assert seen["argv"] == ["--policy", "x.onnx", "--telemetry", "--keyboard"]
+    keyboard = seen["keyboard"]
     assert type(keyboard).__name__ == "NavKeyboardCommand"
     assert isinstance(keyboard, BASE)
-    assert type(keyboard) is PTR.KeyboardCommand
     assert keyboard.limits == PTR.COMMAND_LIMITS
+    assert keyboard.hold_seconds == HOLD
+    assert not keyboard.armed
     assert keyboard.receiver.sock.fileno() == -1
+
+
+@pytest.mark.skipif(not policy_nav.has_command_source(PTR), reason="isaac2real.main has no command_source hook yet")
+def test_installed_isaac2real_accepts_command_source():
+    assert "command_source" in __import__("inspect").signature(PTR.main).parameters
 
 
 def test_long_silence_disarms_once_the_command_is_zero(rig):

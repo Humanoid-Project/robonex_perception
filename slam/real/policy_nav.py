@@ -1,19 +1,20 @@
-"""Run robonex-deploy's policy_to_real.py with its velocity command fed by the SLAM nav controller over UDP.
+"""Run robonex_rl_lab/deploy's sim2real/isaac2real.py with its velocity command fed by the SLAM nav controller over UDP.
 
-policy_to_real.py runs unchanged except that its KeyboardCommand is replaced by NavKeyboardCommand, so the preflight,
-ramp-in, safety stops, telemetry and brake are its own. The keyboard stays the operator's override: SPACE zeroes the
+isaac2real.py runs unchanged except that its command_source hook builds NavKeyboardCommand instead of KeyboardCommand,
+so the preflight, ramp-in, safety stops, telemetry and brake are its own. The keyboard stays the operator's override: SPACE zeroes the
 command and turns nav off, any w/s/q/e/a/d key turns nav off and drives as before, n turns nav on (from the current
 command, after the ramp-in hold). Nav starts off. While on, the received command (real/nav_udp.py) is clamped to the
 trained envelope and to --nav-max, slew-limited by --nav-accel, and a stop packet or no valid packet for --nav-timeout
-means zero. Every other argument goes to policy_to_real.py; --keyboard is added when missing.
+means zero. Every other argument goes to isaac2real.py; --keyboard is added when missing.
 
-    <deploy>/.venv/bin/python real/policy_nav.py --policy <export>/policy.onnx [policy_to_real options]
+    <deploy>/.venv/bin/python real/policy_nav.py --policy <export>/policy.onnx [isaac2real options]
         [--nav-bind 0.0.0.0 --nav-peer <laptop ip>] [--nav-port 15800] [--nav-timeout 0.3]
-        [--nav-max 0.30,0.10,0.20] [--nav-accel 0.25,0.5] [--deploy ../robonex-deploy]
+        [--nav-max 0.30,0.10,0.20] [--nav-accel 0.25,0.5] [--deploy <robonex_rl_lab>/deploy]
 """
 
 import argparse
 import importlib.util
+import inspect
 import math
 import os
 import select
@@ -28,8 +29,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from nav_udp import DEFAULT_PORT, NavReceiver
 
 REPO = Path(__file__).resolve().parents[1]
-DEFAULT_DEPLOY = REPO.parent.parent / "robonex-deploy"
-POLICY_TO_REAL = Path("scripts") / "policy_test" / "policy_to_real.py"
+DEFAULT_DEPLOY = REPO.parent.parent / "robonex_rl_lab" / "deploy"
+ISAAC2REAL = Path("sim2real") / "isaac2real.py"
 MAX_DT = 0.1
 LOOPBACK = ("127.0.0.1", "localhost")
 
@@ -43,11 +44,11 @@ def floats(text, count):
 
 def nav_parser():
     parser = argparse.ArgumentParser(
-        description="Nav options of policy_nav.py; everything else goes to policy_to_real.py.",
+        description="Nav options of policy_nav.py; everything else goes to isaac2real.py.",
         add_help=False,
         allow_abbrev=False,
     )
-    parser.add_argument("--deploy", type=Path, default=DEFAULT_DEPLOY, help="robonex-deploy checkout")
+    parser.add_argument("--deploy", type=Path, default=DEFAULT_DEPLOY, help="robonex_rl_lab/deploy checkout")
     parser.add_argument("--nav-bind", default="127.0.0.1",
                         help="Address to receive nav packets on; 0.0.0.0 on the Orin")
     parser.add_argument("--nav-port", type=int, default=DEFAULT_PORT)
@@ -244,21 +245,24 @@ def nav_keyboard_class(base, nav, hold_seconds):
     return NavKeyboardCommand
 
 
-def load_policy_to_real(deploy):
-    path = deploy / POLICY_TO_REAL
+def load_isaac2real(deploy):
+    path = deploy / ISAAC2REAL
     if not path.is_file():
-        raise SystemExit(f"policy_to_real.py not found under {deploy}; pass --deploy")
-    spec = importlib.util.spec_from_file_location("policy_to_real", path)
+        raise SystemExit(f"isaac2real.py not found under {deploy}; pass --deploy")
+    spec = importlib.util.spec_from_file_location("isaac2real", path)
     module = importlib.util.module_from_spec(spec)
-    sys.modules["policy_to_real"] = module
+    sys.modules["isaac2real"] = module
     spec.loader.exec_module(module)
     return module
 
 
-def install(module, nav):
+def command_source(module, nav):
     hold_seconds = module.SETTINGS.ramp_seconds + module.SETTINGS.command_hold_seconds
-    module.KeyboardCommand = nav_keyboard_class(module.KeyboardCommand, nav, hold_seconds)
-    return module.KeyboardCommand
+    return nav_keyboard_class(module.KeyboardCommand, nav, hold_seconds)
+
+
+def has_command_source(module):
+    return "command_source" in inspect.signature(module.main).parameters
 
 
 def raise_interrupt(signum, frame):
@@ -277,11 +281,13 @@ def main(argv=None):
         print(f"Warning: --nav-bind {nav.nav_bind} with --nav-peer any accepts nav packets from any host")
     if "--keyboard" not in rest:
         rest.append("--keyboard")
-    module = load_policy_to_real(nav.deploy)
-    install(module, nav)
+    module = load_isaac2real(nav.deploy)
+    if not has_command_source(module):
+        raise SystemExit(f"{nav.deploy / ISAAC2REAL} has no command_source hook in main(); update robonex_rl_lab")
+    source = command_source(module, nav)
     signal.signal(signal.SIGHUP, raise_interrupt)
     signal.signal(signal.SIGTERM, raise_interrupt)
-    return module.main(rest)
+    return module.main(rest, command_source=source)
 
 
 if __name__ == "__main__":

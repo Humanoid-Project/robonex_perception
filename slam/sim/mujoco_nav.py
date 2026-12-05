@@ -1,14 +1,15 @@
 """Closed-loop MuJoCo check of goal navigation with a deploy policy export, CPU only.
 
-The policy runs on robonex-deploy's isaac_to_mujoco building blocks (ONNX adapter, action pipeline, deploy slew limiter)
-on the measured plant of the hardware judge (P4: joint friction RS02 0.14 / RS03 0.47 N*m, whole-body COM x -7 mm,
-ankle stick-slip 1.0 / 0.5 N*m, slew limiter on; joint-observation delay --obs_delay). Its velocity command comes from
+The policy runs on robonex_rl_lab/deploy's sim2sim/isaac2mujoco.py building blocks (manifest reader, ONNX adapter, action
+pipeline, PD bridge, deploy slew limiter) with any schema-5 export given by --policy; the leg joints get the measured friction
+(RS02 0.14 / RS03 0.47 N*m; arm motors keep the model's own), ankle stick-slip 1.0 / 0.5 N*m, slew limiter on and a
+joint-observation delay --obs_delay; --com_x_mm shifts the base COM (Ver.2 Edu measured -7 mm). Its velocity command comes from
 common/nav/goto_goal.py (GoToGoal inside NavGate, at 20 Hz) on the MuJoCo base pose, optionally degraded like SLAM, sent with
-real/nav_udp.py NavSender over localhost into real/policy_nav.py NavKeyboardCommand (built on policy_to_real's own
+real/nav_udp.py NavSender over localhost into real/policy_nav.py NavKeyboardCommand (built on isaac2real's own
 KeyboardCommand; its clock is the sim time, its keyboard a pipe), which arms on an 'n' key and clamps, slews and
 watchdogs the command exactly as on the robot.
 
-    PYTHONPATH=<robonex-common v1.2.0 worktree>/src ../robonex-deploy/.venv/bin/python sim/mujoco_nav.py \
+    <robonex_rl_lab>/deploy/.venv/bin/python sim/mujoco_nav.py --policy <export>/policy.onnx \
         --out data/runs/sim/mujoco_nav/<run> --goals "4,0;4,-2;0,0"
     python3 sim/mujoco_nav.py --plot data/runs/sim/mujoco_nav/<run>      (system python with matplotlib)
 Goals are x forward, y left in metres, in the MuJoCo world frame (the robot starts at the origin facing +x).
@@ -31,9 +32,7 @@ import time
 
 REPO = pathlib.Path(__file__).resolve().parents[1]
 ROOT = REPO.parent.parent
-DEPLOY = ROOT / "robonex-deploy"
-POLICY = DEPLOY / "policies/2026-10-15_W137s43E_v2_3_edu_strafe_c120_iter999/policy.onnx"
-COMMON_V120 = pathlib.Path(os.environ.get("HUMANOID_WORKTREES", ROOT / "worktrees")) / "robonex-common-v1.2.0/src"
+DEPLOY = ROOT / "robonex_rl_lab" / "deploy"
 STICK_K = 300.0
 STICK_C = 0.5
 FALL_Z = 0.6
@@ -79,30 +78,31 @@ def parse_floats(text, count, name):
     return values
 
 
-def load_policy(itm, policy):
-    from robonex_common.paths import DESCRIPTION_REPO_NAMES, description_model, git_commit, resolve_repo
-    import robonex_common
+def load_policy(policy):
+    from mujoco_bridge import description_relative
+    from robot_defs.contract import load_contract, mujoco_bundle_sha256
+    from robot_defs.paths import DESCRIPTION_REPO_NAMES, git_commit, resolve_repo
 
     manifest = policy.with_name("policy_manifest.json")
-    contract = itm.PolicyContract.load(manifest)
+    try:
+        contract = load_contract(manifest)
+    except (FileNotFoundError, ValueError) as error:
+        raise SystemExit(f"{manifest}: {error}")
     if contract.verify_policy(manifest).resolve() != policy:
         raise SystemExit(f"{manifest} selects another policy file")
     description_root = resolve_repo(DESCRIPTION_REPO_NAMES, "ROBONEX_DESCRIPTION_ROOT", None)
-    if itm.mujoco_bundle_sha256(description_root, contract.description_model) != contract.description_sha256:
+    description_path = description_relative(description_root, contract.description_model)
+    if mujoco_bundle_sha256(description_root, description_path) != contract.description_sha256:
         raise SystemExit("robonex-description model bundle differs from the manifest")
-    with tempfile.TemporaryDirectory() as tmp:
-        shutil.copytree(pathlib.Path(robonex_common.__file__).parent, pathlib.Path(tmp, "src", "robonex_common"),
-                        ignore=shutil.ignore_patterns("__pycache__"))
-        common_sha = itm.python_source_sha256(tmp, ("src/robonex_common",))
-    if common_sha != contract.common_sha256:
-        raise SystemExit(f"imported robonex-common {pathlib.Path(robonex_common.__file__).parent} does not match the "
-                         f"manifest (commit {contract.common_commit[:7]}); for a 1.2.0 export set "
-                         f"PYTHONPATH={COMMON_V120}")
+    sdk_notes = list(contract.sdk_notes())
+    for line in sdk_notes:
+        print(line, flush=True)
     info = {"policy": str(policy), "policy_sha256": sha256(policy), "manifest_sha256": sha256(manifest),
-            "common_commit_manifest": contract.common_commit, "common_imported": str(pathlib.Path(robonex_common.__file__).parent),
-            "common_commit_imported": git_commit(pathlib.Path(robonex_common.__file__).parents[2]),
-            "description_model": contract.description_model, "description_commit": git_commit(description_root)}
-    return contract, description_model(contract.description_model, description_root), info
+            "robot_model": contract.robot_model, "action_size": contract.action_size,
+            "observation_size": contract.observation_size, "sdk_notes": sdk_notes,
+            "description_model": contract.description_model, "description_commit_manifest": contract.description_commit,
+            "description_commit": git_commit(description_root)}
+    return contract, description_root / description_path, info
 
 
 class SlamPose:
@@ -138,19 +138,19 @@ class SlamPose:
 
 def robot_side(args, clock):
     policy_nav = load_module("policy_nav", REPO / "real/policy_nav.py")
-    module = policy_nav.load_policy_to_real(DEPLOY)
+    module = policy_nav.load_isaac2real(args.deploy)
     _, nav, _ = policy_nav.parse_nav(["--nav-bind", "127.0.0.1", "--nav-port", str(args.port), "--nav-peer",
                                       "127.0.0.1", "--nav-timeout", str(args.nav_timeout), "--nav-max",
                                       ",".join(str(v) for v in args.robot_max), "--nav-accel",
                                       ",".join(str(v) for v in args.robot_accel)])
-    cls = policy_nav.install(module, nav)
+    cls = policy_nav.command_source(module, nav)
     keyboard = cls(module.COMMAND_LIMITS)
     read_fd, write_fd = os.pipe()
     keyboard.fd = read_fd
     keyboard.active = True
     keyboard.clock = clock
     info = {"class": f"{cls.__module__}.{cls.__qualname__}", "base": f"{cls.__mro__[1].__module__}.{cls.__mro__[1].__qualname__}",
-            "policy_nav_sha256": sha256(policy_nav.__file__), "policy_to_real_sha256": sha256(module.__file__),
+            "policy_nav_sha256": sha256(policy_nav.__file__), "isaac2real_sha256": sha256(module.__file__),
             "command_limits": [list(v) for v in module.COMMAND_LIMITS], "nav_max": list(keyboard.nav_max),
             "nav_accel": list(keyboard.nav_accel), "timeout_s": keyboard.receiver.timeout_s,
             "hold_seconds": keyboard.hold_seconds}
@@ -158,7 +158,7 @@ def robot_side(args, clock):
 
 
 def make_plant(itm, model, adapter, args):
-    itm.apply_joint_friction(model, adapter, dict(zip(itm.JOINT_FRICTION_MODELS, args.friction)))
+    args.friction_applied = itm.apply_joint_friction(model, adapter, dict(zip(itm.JOINT_FRICTION_MODELS, args.friction)))
     if args.com_x_mm:
         total = float(model.body_subtreemass[1])
         base = float(model.body_mass[adapter.base_body_id])
@@ -211,16 +211,20 @@ def run(args):
     import mujoco
     import numpy as np
 
-    itm = load_module("isaac_to_mujoco", DEPLOY / "scripts/sim_to_sim/isaac_to_mujoco.py")
-    session = itm.ort.InferenceSession
+    import onnxruntime as ort
+
+    itm = load_module("isaac2mujoco", args.deploy / "sim2sim/isaac2mujoco.py")
+    from safety import AxisLimiter
+
+    session = ort.InferenceSession
 
     def single_thread(path, providers=None, **kwargs):
-        options = itm.ort.SessionOptions()
+        options = ort.SessionOptions()
         options.intra_op_num_threads = 1
         options.inter_op_num_threads = 1
         return session(path, sess_options=options, providers=providers)
 
-    itm.ort.InferenceSession = single_thread
+    ort.InferenceSession = single_thread
     sys.path.insert(0, str(REPO / "common/nav"))
     sys.path.insert(0, str(REPO / "real"))
     import goto_goal
@@ -229,7 +233,7 @@ def run(args):
     keyboard, key_fd, robot_info = robot_side(args, lambda: clock_now[0])
     import nav_udp
 
-    contract, model_path, policy_info = load_policy(itm, args.policy)
+    contract, model_path, policy_info = load_policy(args.policy)
     model = mujoco.MjModel.from_xml_path(str(model_path))
     data = mujoco.MjData(model)
     adapter = itm.PolicyAdapter(model, args.policy, contract)
@@ -237,7 +241,7 @@ def run(args):
     itm.reset_simulation(model, data, adapter)
     for index, state in stick.items():
         state[3] = float(data.qpos[adapter.qpos_addresses[index]])
-    limiters = None if args.no_slew else [itm.AxisLimiter(float(p)) for p in adapter.default_positions]
+    limiters = None if args.no_slew else [AxisLimiter(float(p)) for p in adapter.default_positions]
     period = 1.0 / contract.policy_hz
     schedule = itm.parse_scenario(args.scenario) if args.scenario else None
 
@@ -338,14 +342,19 @@ def run(args):
             row += [controller.index, controller.last[2], last_nav[0], last_nav[1], int(sent), *last_nav[2:]]
             row += [rx, int(keyboard.armed), *(float(v) for v in adapter.velocity_command)]
             rows.append(row)
-            _, _, targets = adapter.apply(data, 20.0)
+            requested = adapter.velocity_command.copy()
+            try:
+                _, _, targets = adapter.apply(data, 20.0)
+            finally:
+                adapter.velocity_command[:] = requested
             if limiters is not None:
                 itm.slew_targets(limiters, targets, adapter.pipeline, period)
-            data.ctrl[adapter.actuator_ids] = targets
+                adapter.bridge.targets[adapter.policy_slice] = targets
             next_policy += period
             if done_t is not None and t >= done_t + args.tail_s:
                 status = "done"
                 break
+        adapter.bridge.apply(data)
         stick_forces(data, adapter, stick)
         mujoco.mj_step(model, data)
         if not np.isfinite(data.qpos).all():
@@ -395,6 +404,7 @@ def run(args):
         "drop_stats": drop_stats,
         "final_pose": [x, y, math.degrees(itm.quaternion_to_rpy(data.xquat[base])[2])],
         "plant": {"model": str(model_path), "joint_friction_rs02_rs03_nm": list(args.friction),
+                  "joint_friction_applied_nm": args.friction_applied,
                   "com_x_mm": args.com_x_mm, "ankle_stick_fs_fd_nm": args.stick, "stick_joints": args.stick_joints,
                   "obs_delay_steps": args.obs_delay, "imu_age": "none (MuJoCo base angular velocity and gravity)",
                   "slew_limiter": not args.no_slew, "support": "walking, free base, flat floor", "seed": args.seed,
@@ -411,8 +421,8 @@ def run(args):
         "policy_info": policy_info,
         "code": {"robonex_slam_head": git_head(REPO), "goto_goal_sha256": sha256(goto_goal.__file__),
                  "nav_udp_sha256": sha256(nav_udp.__file__), "nav_udp": nav_udp.__file__,
-                 "mujoco_nav_sha256": sha256(__file__), "robonex_deploy_head": git_head(DEPLOY),
-                 "mujoco": mujoco.__version__, "onnxruntime": itm.ort.__version__},
+                 "mujoco_nav_sha256": sha256(__file__), "robonex_rl_lab_head": git_head(args.deploy),
+                 "mujoco": mujoco.__version__, "onnxruntime": ort.__version__},
         "args": sys.argv[1:],
     }
     args.out.mkdir(parents=True, exist_ok=True)
@@ -485,7 +495,8 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--plot", type=pathlib.Path, help="Only draw <run>/top_view.png from an existing run (needs matplotlib)")
     ap.add_argument("--out", type=pathlib.Path)
-    ap.add_argument("--policy", type=pathlib.Path, default=POLICY)
+    ap.add_argument("--policy", type=pathlib.Path, help="<export>/policy.onnx (schema 5; its policy_manifest.json beside it)")
+    ap.add_argument("--deploy", type=pathlib.Path, default=DEPLOY, help="robonex_rl_lab/deploy checkout")
     ap.add_argument("--goals", type=str, default="4,0;4,-2;0,0", help='"x,y;x,y;..." in metres, world frame')
     ap.add_argument("--duration", type=float, default=180.0)
     ap.add_argument("--settle_s", type=float, default=3.0, help="Stand still this long, then arm nav on the robot side")
@@ -494,7 +505,7 @@ def main():
     ap.add_argument("--scenario", type=str, help="Fixed command schedule T:VX,VY,WZ;... instead of nav (loop check)")
     ap.add_argument("--obs_delay", type=int, default=0, help="Joint-observation delay in policy steps (judge: 0 and 1)")
     ap.add_argument("--friction", type=float, nargs=2, default=(0.14, 0.47), metavar=("RS02", "RS03"))
-    ap.add_argument("--com_x_mm", type=float, default=-7.0)
+    ap.add_argument("--com_x_mm", type=float, default=0.0, help="Base COM shift in x (Ver.2 Edu measured -7)")
     ap.add_argument("--stick", type=float, nargs=2, default=(1.0, 0.5), metavar=("FS", "FD"))
     ap.add_argument("--stick_joints", type=str, default="ankle")
     ap.add_argument("--no_stick", action="store_true")
@@ -530,8 +541,13 @@ def main():
         return 0
     if args.out is None:
         ap.error("--out is required")
+    if args.policy is None:
+        ap.error("--policy is required")
     args.out = args.out.resolve()
     args.policy = args.policy.expanduser().resolve()
+    if not args.policy.is_file():
+        ap.error(f"policy not found: {args.policy}")
+    args.deploy = args.deploy.expanduser().resolve()
     if args.no_stick:
         args.stick = None
     else:
