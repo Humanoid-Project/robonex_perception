@@ -1,4 +1,4 @@
-"""Velocity commands over UDP from the laptop nav controller to policy_to_real (stdlib only, Python 3.8+).
+"""Velocity commands over UDP from the laptop nav controller to isaac2real via policy_nav (stdlib only, Python 3.8+).
 
 One UTF-8 JSON object per datagram, sent at 20 Hz:
     {"v":1,"seq":<int>,"stamp":<sender time.time()>,"vx":<float>,"vy":<float>,"wz":<float>,"mode":"run"|"stop"}

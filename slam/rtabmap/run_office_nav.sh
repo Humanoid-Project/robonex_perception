@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Office goal navigation with W137s43E, policy on this laptop: rtabmap/run_real_nav.sh with the office map and the
-# first-test limits filled in.
+# Office goal navigation, policy on this laptop: rtabmap/run_real_nav.sh with the office map and the first-test limits
+# filled in; go needs POLICY=<export folder name under robonex_rl_lab/deploy/policies> for the printed policy command.
 #   CAMERA_PITCH_DEG=<deg> rtabmap/run_office_nav.sh pose
 #       localize only and print the pose at 2 Hz (to read waypoints); commands go to an unused port (15999)
 #   CAMERA_PITCH_DEG=<deg> rtabmap/run_office_nav.sh dry ["<x,y;x,y>"]
@@ -50,6 +50,10 @@ case "$CMD" in
         fi
         if [ -z "${FENCE:-}" ]; then
             echo "set FENCE=xmin,xmax,ymin,ymax (map frame, metres) around the walk" >&2
+            exit 1
+        fi
+        if [ -z "${POLICY:-}" ]; then
+            echo "set POLICY=<export folder name under robonex_rl_lab/deploy/policies>" >&2
             exit 1
         fi
         shift 2
